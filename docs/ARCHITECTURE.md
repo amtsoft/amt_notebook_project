@@ -1,0 +1,90 @@
+# Architecture
+
+The app is a single-page React + TypeScript app built with Vite. There is no backend.
+Notebook data lives in IndexedDB. The design goal is that a solo developer can hold the whole thing
+in their head.
+
+```
+src/
+  model/        Pure document model: types, notebook/page ops, table ops, ink geometry,
+                workspace (tabs + panes) ops, backup format. No React, no DOM, no storage.
+  search/       Indexers + ranking (search.ts) and the search UI (SearchBox.tsx).
+  persistence/  IndexedDB wrapper (db.ts), debounced autosave (autosave.ts), seed content.
+  state/        The store (store.ts), undo history (history.ts), and actions.ts — the only
+                place that changes state.
+  ink/          Canvas rendering (render.ts) and the per-page ink layer (InkLayer.tsx).
+  table/        Table object view (TableView.tsx) and its contextual toolbar (TableBar.tsx).
+  editor/       Editor screen, toolbar, sidebar, page surface, paper, thumbnails, status bar.
+  workspace/    Tab bar, pane layout + divider, pane view, pointer drag-and-drop.
+  library/      Library screen, notebook covers, New notebook dialog.
+  ui/           Shared pieces: icons, menus/context menus, dialogs.
+  theme/        tokens.css (theme variables) and app.css (all component styles).
+  app/          App shell: boot, screen switching, global overlays.
+```
+
+## Key decisions
+
+**1. Document model separate from UI.** `src/model` is plain data plus pure functions that
+return new values (`mergeRange`, `insertRow`, `splitWithNotebook`, …). Operations that can fail
+return `{ ok: false, error }` instead of throwing or corrupting data; the UI shows the message.
+This is the part a native client or a Rust engine could reuse or port, and it is where the tests
+concentrate.
+
+**2. One small store, selector subscriptions.** `state/store.ts` is ~100 lines around
+`useSyncExternalStore`. Components subscribe to slices (`useApp(s => s.notebooks[id])`), so an
+edit on one page re-renders only components reading that page. No Redux/Zustand dependency.
+
+**3. Ink stays out of React during drawing.** `InkLayer` collects pointer points (including
+coalesced events) in refs and draws them on an *active* canvas on the next animation frame.
+Completed strokes live on a *static* canvas that is redrawn only when the stroke list or zoom
+changes; newly appended pen strokes are drawn incrementally. Only the finished stroke goes into
+the store. Highlighters use multiply blending so text and tables stay readable underneath.
+Canvas backing size is capped (~10 MP) so high zoom on iPad does not exceed canvas limits.
+
+**4. Ink independent of objects.** Each page has `objects[]` (tables, text) and `strokes[]`.
+The ink layer is a sibling above the object layer. With the Select tool it lets pointers through
+so tables can be edited; with a drawing tool it captures them. Nothing anchors ink to cells.
+
+**5. Tables as a span grid.** A table is column widths, minimum row heights, and a list of cells
+with `row/col/rowSpan/colSpan`. The invariant “every slot covered exactly once” is enforced by
+every operation and checked by `validateTable`. Selection always expands to whole merged cells,
+so a range can never cut a merged cell; merging a range that would is refused with a message.
+Rendering uses CSS grid with `grid-row/grid-column` spans.
+
+**6. Workspace = tabs of panes.** `Workspace { tabs: OpenTab[] }`, `OpenTab { panes[], paneSizes[] }`,
+`WorkspacePane { notebookId, pageId, scrollTop, zoom, locked }`. One pane is a normal tab; more
+is a split. Nothing assumes two panes — `MAX_PANES` in `model/workspace.ts` is the only limit.
+Object selection/editing focus is per-pane React state, so two panes never fight over focus.
+
+**7. Pages scroll continuously; only nearby pages render.** A pane lays out all pages at the
+notebook's page size, but only pages within one page of the viewport mount a `PageSurface`;
+the rest are blank placeholders. The pane derives its current page from scroll position and
+saves scroll/zoom to the workspace (debounced, plus on unmount).
+
+**8. Pointer-based drag and drop.** HTML5 DnD is unreliable for touch and pens, so
+`workspace/dnd.ts` uses Pointer Events and `elementFromPoint` against `data-` attributes
+(`data-tabbar`, `data-tab-id`, `data-pane-id`). Every drag action also exists in a menu
+(right-click, long-press, or a visible ▾/⋯ button).
+
+**9. Persistence.** Three IndexedDB stores: `notebooks` (one record per notebook),
+`collections`, and `meta` (workspace, tool settings). Autosave marks what changed and writes
+after 500 ms; the status bar shows Unsaved / Saving / Saved / Failed (with Retry). Workspace
+changes never rewrite notebooks. If IndexedDB cannot open, the app runs on seed data in memory
+and says so in a banner.
+
+**10. Undo is per notebook and page-snapshot based.** Each content edit records the page's
+objects/strokes before and after. Because pages are immutable values this is cheap. Metadata
+changes (titles, bookmarks, order) are not in the undo stack.
+
+## Where to extend
+
+* **Discipline presets** — add entries to `PRESETS` in `model/catalog.ts` (page formats,
+  starter tables). The New notebook dialog lists them automatically.
+* **New searchable content** (OCR text, PDF text) — add an indexer in `search/search.ts`.
+* **New page objects** (images, PDF pages) — add a type to `PageObject`, a renderer in
+  `PageSurface`, and an indexer if it has text.
+* **Three panes** — raise `MAX_PANES` and check the layout at small widths.
+* **Per-page storage** — if notebooks grow large, split the `notebooks` store into a
+  notebook-metadata store and a `pages` store; only `persistence/` changes.
+* **Rust/WASM** — if measurements show ink rendering or hit-testing is the bottleneck,
+  `model/ink.ts` and `ink/render.ts` are the isolated candidates.

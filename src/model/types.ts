@@ -1,0 +1,191 @@
+/**
+ * Notebook document model.
+ *
+ * Everything in this file is plain, serialisable data. Nothing here depends on
+ * React, the DOM or IndexedDB, so the same format can be reused by a future
+ * native client or a Rust engine.
+ *
+ * Coordinates: every position and size on a page is in "page units", where one
+ * unit is one CSS pixel at 100% zoom (96 units per inch). Zoom never changes
+ * stored coordinates.
+ */
+
+export type Id = string;
+export type Timestamp = number; // ms since epoch
+
+/* ------------------------------------------------------------------ Paper */
+
+export type PaperTemplateId = 'blank' | 'ruled' | 'grid' | 'dots' | 'hanzi';
+
+export interface PaperTemplate {
+  id: PaperTemplateId;
+  name: string;
+  description: string;
+  /** Spacing of the repeating pattern in page units. */
+  spacing: number;
+}
+
+export interface PageSize {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+}
+
+/* ------------------------------------------------------------------ Covers */
+
+export type CoverColor = 'lavender' | 'mint' | 'powder' | 'peach' | 'butter' | 'rose';
+export type CoverMotif = 'plain' | 'dots' | 'waves' | 'stripes' | 'stars' | 'leaf' | 'grid';
+
+export interface NotebookCover {
+  color: CoverColor;
+  motif: CoverMotif;
+}
+
+/* ------------------------------------------------------------------ Ink */
+
+export type InkTool = 'pen' | 'highlighter';
+
+/**
+ * A completed vector stroke. `points` is a flat array of [x, y, pressure]
+ * triples in page units. When the input device reported no real pressure
+ * `hasPressure` is false and every pressure value is 0.5.
+ */
+export interface InkStroke {
+  id: Id;
+  tool: InkTool;
+  color: string;
+  /** Base width in page units. Pressure scales this for pens. */
+  width: number;
+  points: number[];
+  hasPressure: boolean;
+  createdAt: Timestamp;
+}
+
+/* ------------------------------------------------------------------ Tables */
+
+/**
+ * One cell of a table, positioned by its top-left grid coordinate.
+ * Merged cells span several rows/columns; every grid slot is covered by
+ * exactly one cell (see model/table.ts for the invariant).
+ */
+export interface TableCell {
+  row: number;
+  col: number;
+  rowSpan: number;
+  colSpan: number;
+  text: string;
+  background?: string;
+}
+
+export interface TableObject {
+  type: 'table';
+  id: Id;
+  x: number;
+  y: number;
+  /** Column widths in page units. Length = column count. */
+  colWidths: number[];
+  /** Minimum row heights in page units. Length = row count. */
+  rowHeights: number[];
+  cells: TableCell[];
+}
+
+/** Alias required by the product spec. */
+export type Table = TableObject;
+
+/* ------------------------------------------------------------------ Text */
+
+export interface TextObject {
+  type: 'text';
+  id: Id;
+  x: number;
+  y: number;
+  width: number;
+  text: string;
+  fontSize: number;
+}
+
+/** Any object placed on a page underneath the ink layer. */
+export type PageObject = TableObject | TextObject;
+
+/* ------------------------------------------------------------------ Pages */
+
+export interface Page {
+  id: Id;
+  /** Empty string means "show the default name" (Page N). */
+  title: string;
+  template: PaperTemplateId;
+  bookmarked: boolean;
+  objects: PageObject[];
+  /** Ink is stored independently of objects and always drawn on top. */
+  strokes: InkStroke[];
+  createdAt: Timestamp;
+  modifiedAt: Timestamp;
+}
+
+/* ------------------------------------------------------------------ Notebooks */
+
+export interface Notebook {
+  id: Id;
+  title: string;
+  cover: NotebookCover;
+  collectionId: Id | null;
+  favorite: boolean;
+  pageSize: PageSize;
+  defaultTemplate: PaperTemplateId;
+  pages: Page[];
+  createdAt: Timestamp;
+  modifiedAt: Timestamp;
+  lastOpenedAt: Timestamp | null;
+  /** Set when moved to trash. */
+  deletedAt: Timestamp | null;
+  /** Preset used to create the notebook, for future discipline presets. */
+  presetId?: string;
+}
+
+export interface Collection {
+  id: Id;
+  name: string;
+  color: CoverColor;
+  createdAt: Timestamp;
+}
+
+/* ------------------------------------------------------------------ Workspace */
+
+/**
+ * One view onto a notebook. A tab holds one or more panes; with two or more
+ * the tab is a split view. Panes are independent: each has its own page,
+ * scroll and zoom.
+ */
+export interface WorkspacePane {
+  id: Id;
+  notebookId: Id;
+  pageId: Id | null;
+  /** Scroll offset in screen pixels at the pane's zoom. */
+  scrollTop: number;
+  scrollLeft: number;
+  zoom: number;
+  /** Reference mode: navigation allowed, edits blocked. */
+  locked: boolean;
+}
+
+export interface OpenTab {
+  id: Id;
+  panes: WorkspacePane[];
+  /** Relative pane sizes, same length as panes, summing to 1. */
+  paneSizes: number[];
+  activePaneId: Id;
+}
+
+export interface Workspace {
+  version: 1;
+  tabs: OpenTab[];
+  activeTabId: Id | null;
+}
+
+/* ------------------------------------------------------------------ Results */
+
+export type OpResult<T> = { ok: true; value: T } | { ok: false; error: string };
+
+export const ok = <T>(value: T): OpResult<T> => ({ ok: true, value });
+export const fail = <T = never>(error: string): OpResult<T> => ({ ok: false, error });

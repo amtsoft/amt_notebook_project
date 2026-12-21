@@ -1,0 +1,84 @@
+/*
+ * Theme tokens. Components only use these variables, so a dark theme is a
+ * matter of overriding them under [data-theme="dark"] (sketched below).
+ */
+:root {
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-note: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-size: 13px;
+  --font-size-small: 11.5px;
+
+  /* surfaces */
+  --surface: #ffffff;
+  --surface-chrome: #f6f6fa;
+  --surface-sunken: #eeeef4;
+  --surface-desk: #e9e8f0;
+  --surface-hover: #f1eefc;
+
+  /* lines */
+  --line: #c9c7d8;
+  --line-soft: #e2e0ec;
+  --line-strong: #2d2a42;
+
+  /* text */
+  --text: #1d1b2e;
+  --text-2: #57546e;
+  --text-3: #8b88a2;
+
+  /* pastel accents: fill / strong */
+  --accent-lavender: #e9e2fd;
+  --accent-lavender-strong: #b6a4ee;
+  --accent-mint: #dcf5e7;
+  --accent-mint-strong: #84d1a8;
+  --accent-powder: #dfedfc;
+  --accent-powder-strong: #94bfec;
+  --accent-peach: #ffe6d6;
+  --accent-peach-strong: #f2ae86;
+  --accent-butter: #fff5c6;
+  --accent-butter-strong: #e4c650;
+  --accent-rose: #fce3ec;
+  --accent-rose-strong: #e79ab7;
+
+  --selected: var(--accent-lavender);
+  --selected-strong: var(--accent-lavender-strong);
+  --focus: #5b49d6;
+  --danger: #c8324a;
+  --danger-fill: #fde6ea;
+  --ok: #23875a;
+
+  /* bevels (Windows 95 inspired, softened) */
+  --bevel-raised: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #d9d7e6;
+  --bevel-pressed: inset 1px 1px 0 #c6c1e2, inset -1px -1px 0 #ffffff;
+  --bevel-sunken: inset 1px 1px 0 #d4d2e2;
+  --shadow-pop: 2px 2px 0 rgba(45, 42, 66, 0.18), 0 6px 18px rgba(45, 42, 66, 0.12);
+  --shadow-page: 0 1px 0 #d6d4e3, 0 2px 8px rgba(45, 42, 66, 0.08);
+
+  --radius: 2px;
+  --radius-lg: 3px;
+  --control-h: 28px;
+  --touch-h: 32px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-h: 36px;
+    --font-size: 14px;
+  }
+}
+
+/* Placeholder for later refinement. */
+[data-theme="dark"] {
+  --surface: #1e1d27;
+  --surface-chrome: #262532;
+  --surface-sunken: #1a1922;
+  --surface-desk: #15141c;
+  --surface-hover: #2f2c45;
+  --line: #45435a;
+  --line-soft: #34323f;
+  --line-strong: #c9c7d8;
+  --text: #ecebf5;
+  --text-2: #b4b1c9;
+  --text-3: #8784a0;
+  --bevel-raised: inset 1px 1px 0 #3a384b, inset -1px -1px 0 #14131a;
+  --bevel-pressed: inset 1px 1px 0 #14131a, inset -1px -1px 0 #3a384b;
+}

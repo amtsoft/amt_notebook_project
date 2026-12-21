@@ -1,0 +1,119 @@
+/**
+ * Application store: a tiny external store read with useSyncExternalStore.
+ * Components subscribe to slices through selectors, so a change to one page
+ * only re-renders the components that read that page.
+ */
+import { useSyncExternalStore } from 'react';
+import type { Collection, Notebook, Workspace } from '../model/types';
+import { emptyWorkspace } from '../model/workspace';
+
+export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser';
+
+export interface ToolSettings {
+  tool: Tool;
+  penColor: string;
+  penWidth: number;
+  highlighterColor: string;
+  highlighterWidth: number;
+  eraserSize: number;
+}
+
+export type SaveState = 'loading' | 'saved' | 'saving' | 'pending' | 'error' | 'unavailable';
+
+export type LibrarySection =
+  | { kind: 'all' }
+  | { kind: 'favorites' }
+  | { kind: 'recent' }
+  | { kind: 'trash' }
+  | { kind: 'collection'; id: string };
+
+export type SortKey = 'modified' | 'created' | 'title' | 'opened';
+
+export interface NavRequest {
+  pageId: string;
+  nonce: number;
+  highlight?: { objectId: string; row?: number; col?: number };
+}
+
+export interface Toast {
+  id: number;
+  message: string;
+  kind: 'info' | 'error';
+}
+
+export interface AppState {
+  ready: boolean;
+  screen: 'library' | 'editor';
+  notebooks: Record<string, Notebook>;
+  collections: Collection[];
+  workspace: Workspace;
+  tools: ToolSettings;
+  save: { state: SaveState; message?: string; lastSavedAt?: number };
+  library: { section: LibrarySection; layout: 'grid' | 'list'; sort: SortKey; query: string };
+  sidebarOpen: boolean;
+  /** Pane id → one-shot navigation request (not persisted). */
+  nav: Record<string, NavRequest>;
+  /** Pane id that is temporarily expanded to fill the workspace. */
+  expandedPaneId: string | null;
+  historyVersion: number;
+  toast: Toast | null;
+}
+
+export const defaultTools: ToolSettings = {
+  tool: 'pen',
+  penColor: '#1d1b2e',
+  penWidth: 2.5,
+  highlighterColor: '#fff07a',
+  highlighterWidth: 18,
+  eraserSize: 10,
+};
+
+const initial: AppState = {
+  ready: false,
+  screen: 'editor',
+  notebooks: {},
+  collections: [],
+  workspace: emptyWorkspace(),
+  tools: defaultTools,
+  save: { state: 'loading' },
+  library: { section: { kind: 'all' }, layout: 'grid', sort: 'modified', query: '' },
+  sidebarOpen: typeof window === 'undefined' ? true : window.innerWidth >= 900,
+  nav: {},
+  expandedPaneId: null,
+  historyVersion: 0,
+  toast: null,
+};
+
+type Listener = () => void;
+let state: AppState = initial;
+const listeners = new Set<Listener>();
+
+export const getState = () => state;
+
+export function setState(update: Partial<AppState> | ((s: AppState) => Partial<AppState>)) {
+  const patch = typeof update === 'function' ? update(state) : update;
+  let changed = false;
+  for (const k in patch) {
+    if ((patch as Record<string, unknown>)[k] !== (state as unknown as Record<string, unknown>)[k]) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return;
+  state = { ...state, ...patch };
+  listeners.forEach((l) => l());
+}
+
+export function subscribe(l: Listener) {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+export function useApp<T>(selector: (s: AppState) => T): T {
+  return useSyncExternalStore(subscribe, () => selector(state), () => selector(state));
+}
+
+/** For tests. */
+export function resetState() {
+  state = initial;
+}

@@ -1,0 +1,133 @@
+/** Notebook editor: toolbar, sidebar, tab bar, workspace and status bar. */
+import { useEffect, useState } from 'react';
+import { activePane, activeTab, MAX_PANES } from '../model/workspace';
+import * as A from '../state/actions';
+import { getState, useApp } from '../state/store';
+import { Dialog } from '../ui/dialogs';
+import { clampZoom } from '../workspace/PaneView';
+import { TabBar } from '../workspace/TabBar';
+import { WorkspaceView } from '../workspace/WorkspaceView';
+import { EditorToolbar } from './EditorToolbar';
+import { Sidebar } from './Sidebar';
+import { StatusBar } from './StatusBar';
+
+const SHORTCUTS: [string, string][] = [
+  ['V / P / H / E', 'Select, pen, highlighter, eraser'],
+  ['Ctrl/⌘ Z', 'Undo (active pane’s notebook)'],
+  ['Ctrl/⌘ Shift Z, Ctrl Y', 'Redo'],
+  ['Ctrl/⌘ + / − / 0', 'Zoom active pane in / out / 100%'],
+  ['Ctrl/⌘ wheel, trackpad pinch', 'Zoom active pane'],
+  ['Page Down / Page Up', 'Next / previous page in active pane'],
+  ['Ctrl/⌘ K', 'Search'],
+  ['Ctrl/⌘ \\', 'Split: second view of the active notebook'],
+  ['Ctrl Alt → / ←', 'Next / previous tab'],
+  ['Ctrl Alt W', 'Close tab'],
+  ['L', 'Lock / unlock active pane (reference mode)'],
+  ['Shift F10 or Menu key on a tab', 'Tab and split menu'],
+  ['Table: arrows, Shift+arrows', 'Move / extend cell selection'],
+  ['Table: Enter or typing', 'Edit cell (Enter saves, Tab moves right)'],
+  ['Table: Alt + arrows', 'Nudge table'],
+  ['Table: Delete', 'Clear selected cells'],
+];
+
+function isTyping(el: Element | null) {
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el as HTMLElement).isContentEditable);
+}
+
+export function EditorScreen() {
+  const sidebarOpen = useApp((s) => s.sidebarOpen);
+  const [help, setHelp] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('.dialog, .menu')) return;
+      const s = getState();
+      const pane = activePane(s.workspace);
+      const tab = activeTab(s.workspace);
+      const mod = e.ctrlKey || e.metaKey;
+      const typing = isTyping(document.activeElement);
+      const k = e.key.toLowerCase();
+
+      if (mod && k === 'k') {
+        e.preventDefault();
+        (document.getElementById('global-search') as HTMLInputElement | null)?.focus();
+        return;
+      }
+      if (typing) return;
+      if (mod && k === 'z' && pane) {
+        e.preventDefault();
+        if (e.shiftKey) A.redo(pane.notebookId);
+        else A.undo(pane.notebookId);
+      } else if (mod && k === 'y' && pane) {
+        e.preventDefault();
+        A.redo(pane.notebookId);
+      } else if (mod && (k === '=' || k === '+') && pane) {
+        e.preventDefault();
+        A.updatePane(pane.id, { zoom: clampZoom(pane.zoom * 1.2) });
+      } else if (mod && k === '-' && pane) {
+        e.preventDefault();
+        A.updatePane(pane.id, { zoom: clampZoom(pane.zoom / 1.2) });
+      } else if (mod && k === '0' && pane) {
+        e.preventDefault();
+        A.updatePane(pane.id, { zoom: 1 });
+      } else if (mod && k === '\\' && tab && pane) {
+        e.preventDefault();
+        if (tab.panes.length < MAX_PANES) A.splitDuplicate(tab.id, pane.id);
+        else A.notify('This tab already shows two panes.', 'error');
+      } else if (e.ctrlKey && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && tab) {
+        e.preventDefault();
+        const i = s.workspace.tabs.findIndex((t) => t.id === tab.id);
+        const n = s.workspace.tabs.length;
+        A.activateTab(s.workspace.tabs[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n].id);
+      } else if (e.ctrlKey && e.altKey && k === 'w' && tab) {
+        e.preventDefault();
+        A.closeTab(tab.id);
+      } else if ((e.key === 'PageDown' || e.key === 'PageUp') && pane) {
+        e.preventDefault();
+        const nb = s.notebooks[pane.notebookId];
+        const i = nb.pages.findIndex((p) => p.id === pane.pageId);
+        const next = nb.pages[i + (e.key === 'PageDown' ? 1 : -1)];
+        if (next) A.navigatePane(pane.id, next.id);
+      } else if (!mod && !e.altKey) {
+        const map: Record<string, 'select' | 'pen' | 'highlighter' | 'eraser'> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser' };
+        if (map[k]) A.setTools({ tool: map[k] });
+        else if (k === 'l' && pane) A.updatePane(pane.id, { locked: !pane.locked });
+        else if (e.key === '?') setHelp(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  return (
+    <div className={`editor${sidebarOpen ? '' : ' no-sidebar'}`}>
+      <EditorToolbar onHelp={() => setHelp(true)} />
+      <div className="editor-body">
+        {sidebarOpen && <Sidebar />}
+        <main className="editor-main">
+          <TabBar />
+          <WorkspaceView />
+        </main>
+      </div>
+      <StatusBar />
+      {help && (
+        <Dialog title="Keyboard shortcuts and tips" onClose={() => setHelp(false)} width={560}>
+          <table className="shortcut-table">
+            <tbody>
+              {SHORTCUTS.map(([k, d]) => (
+                <tr key={k}>
+                  <td><kbd>{k}</kbd></td>
+                  <td>{d}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted small">
+            Split views: right-click or press and hold a tab, use the Split button, drag a tab onto another tab and hold, or drag a tab or notebook onto
+            the left/right half of a pane. Drag a notebook from the sidebar onto the tab row to open it in a new tab.
+          </p>
+        </Dialog>
+      )}
+    </div>
+  );
+}

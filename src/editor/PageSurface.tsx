@@ -1,0 +1,104 @@
+/**
+ * One notebook page: paper, document objects, and the independent ink layer
+ * on top. Page content is laid out in page units and scaled with a CSS
+ * transform; the ink canvases are sized for the zoom so ink stays sharp.
+ */
+import { memo, useCallback } from 'react';
+import { InkLayer } from '../ink/InkLayer';
+import { addStroke, removeObject, removeStrokes, replaceObject } from '../model/notebook';
+import type { InkStroke, Page, PageObject } from '../model/types';
+import * as A from '../state/actions';
+import type { Tool } from '../state/store';
+import { TableView, type TableSelection } from '../table/TableView';
+import { Paper } from './Paper';
+import { TextBoxView } from './TextBoxView';
+
+export type ObjectSelection = { kind: 'table'; sel: TableSelection } | { kind: 'text'; id: string } | null;
+
+export interface Flash {
+  objectId: string;
+  row?: number;
+  col?: number;
+  nonce: number;
+}
+
+interface Props {
+  notebookId: string;
+  page: Page;
+  width: number;
+  height: number;
+  zoom: number;
+  tool: Tool;
+  locked: boolean;
+  selection: ObjectSelection;
+  flash: Flash | null;
+  onSelection: (pageId: string, s: ObjectSelection) => void;
+  onActivate: () => void;
+}
+
+export const PageSurface = memo(function PageSurface(p: Props) {
+  const { notebookId, page, width, height, zoom, tool, locked, selection, flash, onSelection, onActivate } = p;
+  const editable = !locked && tool === 'select';
+  const pageId = page.id;
+
+  const commitObject = useCallback(
+    (o: PageObject, label: string) => A.editPage(notebookId, pageId, (pg) => replaceObject(pg, o), label),
+    [notebookId, pageId],
+  );
+  const onStroke = useCallback((s: InkStroke) => A.editPage(notebookId, pageId, (pg) => addStroke(pg, s), 'Draw'), [notebookId, pageId]);
+  const onErase = useCallback((ids: Set<string>) => A.editPage(notebookId, pageId, (pg) => removeStrokes(pg, ids), 'Erase'), [notebookId, pageId]);
+  const setSel = useCallback((s: ObjectSelection) => onSelection(pageId, s), [onSelection, pageId]);
+
+  return (
+    <div className="page-frame" data-page-id={pageId} style={{ width: width * zoom, height: height * zoom }}>
+      <div
+        className="page-content"
+        style={{ width, height, transform: `scale(${zoom})` }}
+        onPointerDown={(e) => {
+          onActivate();
+          if (editable && (e.target as HTMLElement).closest('.paper') && selection) setSel(null);
+        }}
+      >
+        <Paper template={page.template} width={width} height={height} />
+        {page.objects.map((o) =>
+          o.type === 'table' ? (
+            <TableView
+              key={o.id}
+              table={o}
+              zoom={zoom}
+              editable={editable}
+              selection={selection?.kind === 'table' && selection.sel.tableId === o.id ? selection.sel : null}
+              flash={flash?.objectId === o.id ? flash : null}
+              onSelectionChange={(s) => setSel(s ? { kind: 'table', sel: s } : null)}
+              onCommit={commitObject}
+            />
+          ) : (
+            <TextBoxView
+              key={o.id}
+              obj={o}
+              zoom={zoom}
+              editable={editable}
+              selected={selection?.kind === 'text' && selection.id === o.id}
+              onSelect={(on) => setSel(on ? { kind: 'text', id: o.id } : null)}
+              onCommit={commitObject}
+              onDelete={() => {
+                A.editPage(notebookId, pageId, (pg) => removeObject(pg, o.id), 'Delete text');
+                setSel(null);
+              }}
+            />
+          ),
+        )}
+      </div>
+      <InkLayer
+        strokes={page.strokes}
+        width={width}
+        height={height}
+        zoom={zoom}
+        tool={locked ? null : tool}
+        onStroke={onStroke}
+        onErase={onErase}
+        onActivate={onActivate}
+      />
+    </div>
+  );
+});
