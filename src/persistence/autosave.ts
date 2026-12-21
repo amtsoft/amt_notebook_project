@@ -5,6 +5,7 @@
  */
 import { getState, setState } from '../state/store';
 import { NotebookDb } from './db';
+import { flushCellEdits } from '../table/editSession';
 
 const DELAY = 500;
 
@@ -109,12 +110,17 @@ export function retrySave() {
 }
 
 export function installUnloadFlush() {
-  const handler = () => void flush();
+  // Commit any cell being typed into, then write everything that is pending.
+  const handler = () => {
+    flushCellEdits();
+    void flush();
+  };
   window.addEventListener('pagehide', handler);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') handler();
   });
   window.addEventListener('beforeunload', (e) => {
+    flushCellEdits();
     const st = getState().save.state;
     if (st === 'pending' || st === 'saving' || st === 'error') {
       void flush();

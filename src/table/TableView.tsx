@@ -1,13 +1,28 @@
 /**
  * Interactive table object. Rendered inside the scaled page content, so all
- * geometry is in page units. Selection lives in the pane (each pane has its
- * own editing focus); edits are committed through onCommit as whole-table
- * replacements, which makes them undoable.
+ * geometry is in page units. The selection (which cells) lives in the pane;
+ * the edit session (typing into a cell) lives here.
+ *
+ * Keyboard ownership: while a table is selected, one persistent <textarea>
+ * (the "cell input") sits over the active cell and has keyboard focus.
+ *   - Selected mode: it is invisible and empty. Navigation keys move the
+ *     selection; any text input (typing, paste, IME composition) starts an
+ *     edit in place, so the first character is never lost and an IME
+ *     composition continues uninterrupted in the same element.
+ *   - Editing mode: it becomes visible and holds the cell text.
+ * Because the same element is used throughout, focus never has to jump
+ * between elements, and nothing depends on timers or blur ordering.
+ *
+ * Commits are targeted (row, col, text) and applied to the table as it is in
+ * the store at that moment, so an edit can never overwrite newer changes
+ * with an old snapshot. Each edit is committed at most once.
  */
-import { memo, useEffect, useRef, useState } from 'react';
-import { cellAt, expandRange, moveTable, normalizeRange, resizeTable, setCellText, setColumnWidth, tableSize, clearRange, colCount, rowCount, type CellRange } from '../model/table';
-import type { TableObject } from '../model/types';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { clearRange, expandRange, moveTable, normalizeRange, resizeTable, setColumnWidth, tableSize, type CellRange } from '../model/table';
+import { coveringCell, moveCursor, rangeText, tabCursor, type Dir } from '../model/tableNav';
+import type { OpResult, TableObject } from '../model/types';
 import { Icon } from '../ui/Icon';
+import { registerCellEditor } from './editSession';
 
 export interface CellPos {
   r: number;
@@ -16,15 +31,18 @@ export interface CellPos {
 
 export interface TableSelection {
   tableId: string;
+  /** Active cell position (grid coordinate inside the active cell). */
   anchor: CellPos;
+  /** Other corner of a Shift-extended range. */
   focus: CellPos;
-  editing: CellPos | null;
-  /** Text typed to start editing (replaces the cell content). */
-  seed?: string;
+  /** Kept for compatibility with callers; editing state lives in TableView. */
+  editing?: CellPos | null;
 }
 
 export const selectionRange = (t: TableObject, s: TableSelection): CellRange =>
   expandRange(t, { r1: s.anchor.r, c1: s.anchor.c, r2: s.focus.r, c2: s.focus.c });
+
+type Update = (fn: (t: TableObject) => OpResult<TableObject> | TableObject, label: string) => string | null | void;
 
 interface Props {
   table: TableObject;
@@ -33,18 +51,41 @@ interface Props {
   selection: TableSelection | null;
   flash?: { row?: number; col?: number; nonce: number } | null;
   onSelectionChange: (s: TableSelection | null) => void;
-  onCommit: (t: TableObject, label: string) => void;
+  /** Structural/whole-table changes, applied to the current table in the store. */
+  onUpdate: Update;
+  /** Targeted write of one cell's text. */
+  onCellCommit: (row: number, col: number, text: string) => void;
 }
 
 type Preview = Partial<Pick<TableObject, 'x' | 'y' | 'colWidths' | 'rowHeights'>> | null;
 
-export const TableView = memo(function TableView({ table, zoom, editable, selection, flash, onSelectionChange, onCommit }: Props) {
+interface EditSession {
+  row: number;
+  col: number;
+  /** Cell text when editing began (restored by Escape, compared on commit). */
+  original: string;
+}
+
+const NAV_KEYS: Record<string, Dir> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+
+export const TableView = memo(function TableView({ table, zoom, editable, selection, flash, onSelectionChange, onUpdate, onCellCommit }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState<Preview>(null);
   const [flashCell, setFlashCell] = useState<CellPos | null>(null);
+  const [editingAt, setEditingAt] = useState<CellPos | null>(null);
+  const session = useRef<EditSession | null>(null);
+  /** Last value seen in the input; read on commit even if the element is already gone. */
+  const liveValue = useRef('');
+  const composing = useRef(false);
   const t: TableObject = preview ? { ...table, ...preview } : table;
   const sel = selection && selection.tableId === table.id ? selection : null;
   const range = sel ? selectionRange(table, sel) : null;
+  const active = sel ? coveringCell(table, sel.anchor) : null;
+
+  // Latest props for handlers that outlive a render (window listeners, cleanup).
+  const latest = useRef({ table, sel, onCellCommit, onSelectionChange });
+  latest.current = { table, sel, onCellCommit, onSelectionChange };
 
   useEffect(() => {
     if (!flash) return;
@@ -54,15 +95,98 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
     return () => clearTimeout(id);
   }, [flash?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Keep keyboard focus on the table while it is selected (not while a cell is edited).
-  useEffect(() => {
-    if (sel && !sel.editing && editable && document.activeElement?.tagName !== 'TEXTAREA') {
-      rootRef.current?.focus({ preventScroll: true });
-    }
-  }, [sel?.anchor.r, sel?.anchor.c, sel?.focus.r, sel?.focus.c, sel?.editing, editable]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* ---------------------------------------------------- edit session */
 
-  const select = (anchor: CellPos, focus: CellPos = anchor, editing: CellPos | null = null, seed?: string) =>
-    onSelectionChange({ tableId: table.id, anchor, focus, editing, seed });
+  const resetInput = () => {
+    const el = inputRef.current;
+    if (el) {
+      el.value = '';
+      el.style.height = '';
+    }
+    liveValue.current = '';
+  };
+
+  /** Commit the open edit (if any) exactly once. Returns true when there was one. */
+  const commitEdit = useCallback((): boolean => {
+    const s = session.current;
+    if (!s) return false;
+    session.current = null;
+    const text = inputRef.current ? inputRef.current.value : liveValue.current;
+    composing.current = false;
+    setEditingAt(null);
+    resetInput();
+    if (text !== s.original) latest.current.onCellCommit(s.row, s.col, text);
+    return true;
+  }, []);
+
+  const cancelEdit = () => {
+    session.current = null;
+    composing.current = false;
+    setEditingAt(null);
+    resetInput();
+  };
+
+  /**
+   * Start editing the active cell. 'keep' loads the current text (F2, Enter,
+   * double-click); 'typed' keeps whatever the user just typed/pasted/composed
+   * into the input, replacing the cell's content.
+   */
+  const beginEdit = (mode: 'keep' | 'typed', at?: CellPos) => {
+    const { table: tb, sel: sl } = latest.current;
+    const el = inputRef.current;
+    if (!el || session.current || (!sl && !at)) return;
+    const cell = coveringCell(tb, at ?? sl!.anchor);
+    session.current = { row: cell.row, col: cell.col, original: cell.text };
+    if (mode === 'keep') {
+      el.value = cell.text;
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+    liveValue.current = el.value;
+    setEditingAt({ r: cell.row, c: cell.col });
+    if (!sl || at || sl.focus.r !== sl.anchor.r || sl.focus.c !== sl.anchor.c) {
+      latest.current.onSelectionChange({ tableId: tb.id, anchor: at ?? sl!.anchor, focus: at ?? sl!.anchor, editing: null });
+    }
+  };
+
+  // Commit when the table goes away (page scrolled out, tab closed, notebook switched…).
+  useLayoutEffect(() => () => void commitEdit(), [commitEdit]);
+  // Let structural operations and undo commit this editor first.
+  useEffect(() => registerCellEditor(() => void commitEdit()), [commitEdit]);
+  // Selection moved to another table or was cleared: commit.
+  useLayoutEffect(() => {
+    if (!sel && session.current) commitEdit();
+  }, [sel, commitEdit]);
+  // Becoming read-only (reference mode, other tool) commits too.
+  useLayoutEffect(() => {
+    if (!editable && session.current) commitEdit();
+  }, [editable, commitEdit]);
+
+  /* ---------------------------------------------------- selection + focus */
+
+  const select = (anchor: CellPos, focus: CellPos = anchor) => onSelectionChange({ tableId: table.id, anchor, focus, editing: null });
+
+  // The cell input owns the keyboard whenever this table has a selection.
+  useLayoutEffect(() => {
+    if (!sel || !editable) return;
+    const el = inputRef.current;
+    if (el && document.activeElement !== el) el.focus({ preventScroll: true });
+  }, [sel?.anchor.r, sel?.anchor.c, sel?.focus.r, sel?.focus.c, sel?.tableId, editable]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep the active cell visible inside the pane without moving anything else.
+  useLayoutEffect(() => {
+    if (!sel || !active) return;
+    const cellEl = rootRef.current?.querySelector<HTMLElement>(`[data-row="${active.row}"][data-col="${active.col}"]`);
+    const scroller = rootRef.current?.closest<HTMLElement>('.pane-scroller');
+    if (!cellEl || !scroller) return;
+    const c = cellEl.getBoundingClientRect();
+    const v = scroller.getBoundingClientRect();
+    // Only scroll when the cell is not fully visible; then bring it in with a small margin.
+    const m = 24;
+    if (c.top < v.top) scroller.scrollTop -= v.top + m - c.top;
+    else if (c.bottom > v.bottom) scroller.scrollTop += Math.min(c.bottom - v.bottom + m, c.top - v.top - m);
+    if (c.left < v.left) scroller.scrollLeft -= v.left + m - c.left;
+    else if (c.right > v.right) scroller.scrollLeft += Math.min(c.right - v.right + m, c.left - v.left - m);
+  }, [active?.row, active?.col, sel?.tableId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cellFromPoint = (x: number, y: number): CellPos | null => {
     const el = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>('[data-cell]');
@@ -72,25 +196,31 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
 
   const onCellPointerDown = (e: React.PointerEvent, pos: CellPos) => {
     if (!editable || e.button > 0) return;
-    if (sel?.editing && sel.editing.r === pos.r && sel.editing.c === pos.c) return; // inside the editor
-    const wasOnly0 = sel && !sel.editing && sel.anchor.r === pos.r && sel.anchor.c === pos.c && sel.focus.r === pos.r && sel.focus.c === pos.c;
+    if (editingAt && editingAt.r === pos.r && editingAt.c === pos.c) return; // clicking inside the open editor
     if (e.pointerType === 'touch') {
-      // Touch: a finger drag scrolls the page, so select only on a clean tap.
+      // Touch: a finger drag scrolls the page, so act only on a clean tap.
       const id = e.pointerId;
+      const wasActive = !!active && active.row === pos.r && active.col === pos.c && !editingAt;
       const finish = (ev: PointerEvent) => {
         if (ev.pointerId !== id) return;
         window.removeEventListener('pointerup', finish);
         window.removeEventListener('pointercancel', finish);
-        if (ev.type === 'pointerup') select(pos, pos, wasOnly0 ? pos : null);
+        if (ev.type !== 'pointerup') return;
+        commitEdit();
+        if (wasActive) beginEdit('keep');
+        else select(pos);
+        inputRef.current?.focus({ preventScroll: true });
       };
       window.addEventListener('pointerup', finish);
       window.addEventListener('pointercancel', finish);
       return;
     }
+    // Mouse/pen: keep focus where it is (the cell input); commit synchronously first.
     e.preventDefault();
-    const wasOnly = sel && !sel.editing && sel.anchor.r === pos.r && sel.anchor.c === pos.c && sel.focus.r === pos.r && sel.focus.c === pos.c;
+    commitEdit();
     const anchor = e.shiftKey && sel ? sel.anchor : pos;
     select(anchor, pos);
+    inputRef.current?.focus({ preventScroll: true });
     const start = { x: e.clientX, y: e.clientY };
     let moved = false;
     const move = (ev: PointerEvent) => {
@@ -103,7 +233,6 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
-      if (!moved && wasOnly) select(pos, pos, pos); // second tap on a selected cell edits it
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -111,9 +240,10 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
   };
 
   /** Drag helper for the move/resize handles. */
-  const dragHandle = (e: React.PointerEvent, onMove: (dx: number, dy: number) => Preview, label: string, final: (p: NonNullable<Preview>) => TableObject) => {
+  const dragHandle = (e: React.PointerEvent, onMove: (dx: number, dy: number) => Preview, label: string, final: (p: NonNullable<Preview>, t: TableObject) => TableObject) => {
     e.preventDefault();
     e.stopPropagation();
+    commitEdit();
     const sx = e.clientX, sy = e.clientY;
     let last: Preview = null;
     const move = (ev: PointerEvent) => {
@@ -125,80 +255,125 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       setPreview(null);
-      if (last) onCommit(final(last), label);
+      const p = last;
+      if (p) onUpdate((cur) => final(p, cur), label);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', up);
   };
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (!sel || sel.editing || !editable) return;
-    const rows = rowCount(table), cols = colCount(table);
-    const clamp = (p: CellPos) => ({ r: Math.max(0, Math.min(rows - 1, p.r)), c: Math.max(0, Math.min(cols - 1, p.c)) });
-    const dirs: Record<string, CellPos> = { ArrowUp: { r: -1, c: 0 }, ArrowDown: { r: 1, c: 0 }, ArrowLeft: { r: 0, c: -1 }, ArrowRight: { r: 0, c: 1 } };
-    if (dirs[e.key]) {
+  /* ---------------------------------------------------- keyboard */
+
+  /** Move the selection (and the input) after a commit or in selected mode. */
+  const go = (next: CellPos) => select(next);
+
+  const onInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // An input method is composing: Enter/Tab/arrows belong to the IME (Safari reports keyCode 229).
+    if (e.nativeEvent.isComposing || composing.current || e.keyCode === 229) return;
+    const { table: tb, sel: sl } = latest.current;
+    if (!sl) return;
+    const mod = e.ctrlKey || e.metaKey;
+
+    if (session.current) {
+      // ---------------- editing mode
+      const here = { r: session.current.row, c: session.current.col };
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !mod) {
+        e.preventDefault();
+        commitEdit();
+        go(moveCursor(tb, { r: here.r, c: sl.anchor.c }, 'down'));
+      } else if (e.key === 'Tab' && !mod) {
+        e.preventDefault();
+        commitEdit();
+        go(tabCursor(tb, here, e.shiftKey));
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelEdit();
+      }
+      // Everything else (arrows, Shift+Enter, Ctrl+A/C/V/Z…) is normal text editing.
+      e.stopPropagation();
+      return;
+    }
+
+    // ---------------- selected mode
+    const dir = NAV_KEYS[e.key];
+    if (dir && !mod) {
       e.preventDefault();
       e.stopPropagation();
-      const d = dirs[e.key];
       if (e.altKey) {
-        onCommit(moveTable(table, table.x + d.c * 8, table.y + d.r * 8), 'Move table');
-        return;
+        onUpdate((cur) => moveTable(cur, cur.x + (dir === 'left' ? -8 : dir === 'right' ? 8 : 0), cur.y + (dir === 'up' ? -8 : dir === 'down' ? 8 : 0)), 'Move table');
+      } else if (e.shiftKey) {
+        select(sl.anchor, moveCursor(tb, sl.focus, dir));
+      } else {
+        go(moveCursor(tb, sl.anchor, dir));
       }
-      // Step past merged cells.
-      const cell = cellAt(table, sel.focus.r, sel.focus.c);
-      let next = { r: sel.focus.r + d.r, c: sel.focus.c + d.c };
-      if (cell && !e.shiftKey) {
-        if (d.r > 0) next = { r: cell.row + cell.rowSpan, c: sel.focus.c };
-        if (d.c > 0) next = { r: sel.focus.r, c: cell.col + cell.colSpan };
-      }
-      next = clamp(next);
-      if (e.shiftKey) select(sel.anchor, next);
-      else {
-        const target = cellAt(table, next.r, next.c);
-        const p = target ? { r: target.row, c: target.col } : next;
-        select(p);
-      }
-    } else if (e.key === 'Enter' || e.key === 'F2') {
+    } else if (e.key === 'Tab' && !mod) {
       e.preventDefault();
       e.stopPropagation();
-      const c = cellAt(table, sel.anchor.r, sel.anchor.c);
-      if (c) select({ r: c.row, c: c.col }, { r: c.row, c: c.col }, { r: c.row, c: c.col });
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      go(tabCursor(tb, sl.anchor, e.shiftKey));
+    } else if (e.key === 'Enter' && !mod && !e.altKey) {
       e.preventDefault();
       e.stopPropagation();
-      if (range) onCommit(clearRange(table, range), 'Clear cells');
+      go(moveCursor(tb, sl.anchor, e.shiftKey ? 'up' : 'down'));
+    } else if (e.key === 'F2') {
+      e.preventDefault();
+      e.stopPropagation();
+      beginEdit('keep');
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && !mod) {
+      e.preventDefault();
+      e.stopPropagation();
+      const r = selectionRange(tb, sl);
+      onUpdate((cur) => clearRange(cur, r), 'Clear cells');
     } else if (e.key === 'Escape') {
       e.stopPropagation();
       onSelectionChange(null);
-    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      e.preventDefault();
+    } else if (!mod && !e.altKey && e.key.length === 1) {
+      // Printable key: let the browser insert it; onInput starts the edit.
       e.stopPropagation();
-      const c = cellAt(table, sel.anchor.r, sel.anchor.c);
-      if (c) select({ r: c.row, c: c.col }, { r: c.row, c: c.col }, { r: c.row, c: c.col }, e.key);
     }
+    // Ctrl/Cmd shortcuts (undo, redo, zoom, search) bubble to the editor.
+  };
+
+  const onInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    liveValue.current = el.value;
+    if (!session.current && !composing.current && el.value !== '') beginEdit('typed');
+    autosize(el);
+  };
+
+  const onCompositionStart = () => {
+    composing.current = true;
+    if (!session.current) beginEdit('typed');
+  };
+
+  const onCompositionEnd = (e: React.CompositionEvent<HTMLTextAreaElement>) => {
+    composing.current = false;
+    liveValue.current = e.currentTarget.value;
+  };
+
+  const onCopy = (e: React.ClipboardEvent<HTMLTextAreaElement>, cut = false) => {
+    if (session.current || !sel) return; // editing: native copy of the selected text
+    e.preventDefault();
+    const r = selectionRange(table, sel);
+    e.clipboardData.setData('text/plain', rangeText(table, normalizeRange(r)));
+    if (cut) onUpdate((cur) => clearRange(cur, r), 'Cut cells');
   };
 
   const size = tableSize(t);
   const inRange = (row: number, col: number) => !!range && row >= range.r1 && row <= range.r2 && col >= range.c1 && col <= range.c2;
   const nr = range ? normalizeRange(range) : null;
+  const inputCell = editingAt ? coveringCell(t, editingAt) : active;
 
   return (
-    <div
-      ref={rootRef}
-      className={`table-obj${sel ? ' selected' : ''}${editable ? ' editable' : ''}`}
-      style={{ left: t.x, top: t.y }}
-      tabIndex={sel && editable ? 0 : -1}
-      onKeyDown={onKeyDown}
-      aria-label="Table"
-    >
+    <div ref={rootRef} className={`table-obj${sel ? ' selected' : ''}${editable ? ' editable' : ''}`} style={{ left: t.x, top: t.y }} aria-label="Table">
       {sel && editable && (
         <button
           className="obj-handle move-handle"
           aria-label="Move table (drag, or Alt+arrow keys)"
           title="Drag to move · Alt+arrows to nudge"
+          tabIndex={-1}
           onPointerDown={(e) =>
-            dragHandle(e, (dx, dy) => ({ x: Math.round(table.x + dx), y: Math.round(table.y + dy) }), 'Move table', (p) => moveTable(table, p.x!, p.y!))
+            dragHandle(e, (dx, dy) => ({ x: Math.round(table.x + dx), y: Math.round(table.y + dy) }), 'Move table', (p, cur) => moveTable(cur, p.x!, p.y!))
           }
         >
           <Icon name="move" size={12} />
@@ -206,6 +381,9 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
       )}
       <div
         className="tbl"
+        role="grid"
+        aria-rowcount={t.rowHeights.length}
+        aria-colcount={t.colWidths.length}
         style={{
           gridTemplateColumns: t.colWidths.map((w) => `${w}px`).join(' '),
           gridTemplateRows: t.rowHeights.map((h) => `minmax(${h}px, auto)`).join(' '),
@@ -213,44 +391,64 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
         }}
       >
         {t.cells.map((cell) => {
-          const editing = sel?.editing && sel.editing.r === cell.row && sel.editing.c === cell.col;
+          const isActive = !!active && active.row === cell.row && active.col === cell.col;
+          const isEditing = !!editingAt && editingAt.r === cell.row && editingAt.c === cell.col;
           const selected = inRange(cell.row, cell.col);
           const flashing = flashCell && (flashCell.r === -1 || (flashCell.r >= cell.row && flashCell.r < cell.row + cell.rowSpan && flashCell.c >= cell.col && flashCell.c < cell.col + cell.colSpan));
           return (
             <div
               key={`${cell.row}:${cell.col}`}
+              role="gridcell"
+              aria-selected={selected || undefined}
               data-cell
               data-table={table.id}
               data-row={cell.row}
               data-col={cell.col}
-              className={`tbl-cell${selected ? ' in-range' : ''}${flashing ? ' flash' : ''}${editing ? ' editing' : ''}`}
+              className={`tbl-cell${selected ? ' in-range' : ''}${isActive && editable ? ' active' : ''}${flashing ? ' flash' : ''}${isEditing ? ' editing' : ''}`}
               style={{
                 gridRow: `${cell.row + 1} / span ${cell.rowSpan}`,
                 gridColumn: `${cell.col + 1} / span ${cell.colSpan}`,
                 background: cell.background || undefined,
               }}
               onPointerDown={(e) => onCellPointerDown(e, { r: cell.row, c: cell.col })}
-              onDoubleClick={() => editable && select({ r: cell.row, c: cell.col }, { r: cell.row, c: cell.col }, { r: cell.row, c: cell.col })}
+              onDoubleClick={() => {
+                if (!editable || session.current) return;
+                beginEdit('keep', { r: cell.row, c: cell.col });
+                inputRef.current?.focus({ preventScroll: true });
+              }}
             >
-              {editing ? (
-                <CellEditor
-                  initial={sel?.seed ?? cell.text}
-                  onDone={(text, move) => {
-                    if (text !== cell.text) onCommit(setCellText(table, cell.row, cell.col, text), 'Edit cell');
-                    const r = move === 'down' ? Math.min(rowCount(table) - 1, cell.row + cell.rowSpan) : cell.row;
-                    const c = move === 'right' ? Math.min(colCount(table) - 1, cell.col + cell.colSpan) : cell.col;
-                    const target = cellAt(table, r, c);
-                    const p = target ? { r: target.row, c: target.col } : { r, c };
-                    if (move === 'unmount') return;
-                    select(move === 'blur' ? { r: cell.row, c: cell.col } : p);
-                  }}
-                />
-              ) : (
-                <div className="cell-text">{cell.text}</div>
-              )}
+              <div className="cell-text">{cell.text}</div>
             </div>
           );
         })}
+        {sel && editable && inputCell && (
+          <textarea
+            ref={inputRef}
+            className={`cell-input${editingAt ? ' editing' : ''}`}
+            data-cell-input={editingAt ? 'edit' : 'nav'}
+            aria-label={editingAt ? `Editing cell row ${inputCell.row + 1}, column ${inputCell.col + 1}` : `Cell row ${inputCell.row + 1}, column ${inputCell.col + 1}: ${inputCell.text || 'empty'}. Type to replace, F2 to edit.`}
+            spellCheck={!!editingAt}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            rows={1}
+            style={{
+              gridRow: `${inputCell.row + 1} / span ${inputCell.rowSpan}`,
+              gridColumn: `${inputCell.col + 1} / span ${inputCell.colSpan}`,
+            }}
+            onKeyDown={onInputKeyDown}
+            onInput={onInput}
+            onCompositionStart={onCompositionStart}
+            onCompositionEnd={onCompositionEnd}
+            onCopy={(e) => onCopy(e)}
+            onCut={(e) => onCopy(e, true)}
+            onBlur={() => {
+              // Focus left the table (clicked elsewhere, other pane, toolbar): keep the text.
+              commitEdit();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          />
+        )}
       </div>
       {sel && editable && nr && (
         <>
@@ -260,10 +458,12 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
               <div
                 key={i}
                 className="col-resize"
-                style={{ left: left - 3 }}
+                style={{ left: left - 4 }}
                 title="Drag to resize column"
                 onPointerDown={(e) =>
-                  dragHandle(e, (dx) => ({ colWidths: setColumnWidth(table, i, table.colWidths[i] + dx).colWidths }), 'Resize column', (p) => ({ ...table, colWidths: p.colWidths! }))
+                  dragHandle(e, (dx) => ({ colWidths: setColumnWidth(table, i, table.colWidths[i] + dx).colWidths }), 'Resize column', (p, cur) =>
+                    cur.colWidths.length === p.colWidths!.length ? { ...cur, colWidths: p.colWidths! } : cur,
+                  )
                 }
               />
             );
@@ -272,6 +472,7 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
             className="obj-handle resize-handle"
             aria-label="Resize table"
             title="Drag to resize the table"
+            tabIndex={-1}
             onPointerDown={(e) => {
               const base = tableSize(table);
               dragHandle(
@@ -281,7 +482,10 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
                   return { colWidths: r.colWidths, rowHeights: r.rowHeights };
                 },
                 'Resize table',
-                (p) => ({ ...table, colWidths: p.colWidths!, rowHeights: p.rowHeights! }),
+                (p, cur) =>
+                  cur.colWidths.length === p.colWidths!.length && cur.rowHeights.length === p.rowHeights!.length
+                    ? { ...cur, colWidths: p.colWidths!, rowHeights: p.rowHeights! }
+                    : cur,
               );
             }}
             style={{ left: size.width - 6, top: 'calc(100% - 6px)' }}
@@ -292,54 +496,9 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
   );
 });
 
-type EditEnd = 'down' | 'right' | 'stay' | 'blur' | 'unmount';
-
-function CellEditor({ initial, onDone }: { initial: string; onDone: (text: string, move: EditEnd) => void }) {
-  const [v, setV] = useState(initial);
-  const done = useRef(false);
-  const latest = useRef({ v, onDone });
-  latest.current = { v, onDone };
-  const finish = (move: EditEnd, text = v) => {
-    if (done.current) return;
-    done.current = true;
-    onDone(text, move);
-  };
-  // If the editor disappears (e.g. another cell was tapped) keep what was typed.
-  useEffect(
-    () => () => {
-      if (!done.current) {
-        done.current = true;
-        latest.current.onDone(latest.current.v, 'unmount');
-      }
-    },
-    [],
-  );
-  return (
-    <textarea
-      className="cell-editor"
-      autoFocus
-      value={v}
-      aria-label="Cell text"
-      onFocus={(e) => {
-        const el = e.currentTarget;
-        el.setSelectionRange(el.value.length, el.value.length);
-      }}
-      onChange={(e) => setV(e.target.value)}
-      onBlur={() => finish('blur')}
-      onPointerDown={(e) => e.stopPropagation()}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Enter' && !e.shiftKey) {
-          e.preventDefault();
-          finish('down');
-        } else if (e.key === 'Tab') {
-          e.preventDefault();
-          finish('right');
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          finish('stay');
-        }
-      }}
-    />
-  );
+/** Let the editor grow downwards over the cells below while typing long or multiline text. */
+function autosize(el: HTMLTextAreaElement) {
+  if (!el.classList.contains('editing')) return;
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight}px`;
 }

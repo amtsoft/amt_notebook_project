@@ -444,20 +444,33 @@ kbd {
 
 /* tables */
 .table-obj { position: absolute; outline: none; }
-.tbl { display: grid; border-top: 1px solid #6d6a8a; border-left: 1px solid #6d6a8a; background: transparent; font-family: var(--font-note); font-size: 14px; line-height: 1.35; }
+.tbl { position: relative; display: grid; border-top: 1px solid #6d6a8a; border-left: 1px solid #6d6a8a; background: transparent; font-family: var(--font-note); font-size: 14px; line-height: 1.35; }
 .tbl-cell { position: relative; border-right: 1px solid #6d6a8a; border-bottom: 1px solid #6d6a8a; padding: 5px 7px; min-width: 0; overflow-wrap: anywhere; }
 .table-obj.editable .tbl-cell { cursor: cell; }
 .cell-text { white-space: pre-wrap; }
 .tbl-cell.in-range::after { content: ""; position: absolute; inset: 0; background: rgba(91, 73, 214, 0.13); pointer-events: none; }
 .table-obj.selected .tbl { box-shadow: 0 0 0 2px var(--accent-lavender-strong); }
-.tbl-cell.editing { padding: 0; box-shadow: inset 0 0 0 2px var(--focus); }
-.cell-editor { width: 100%; height: 100%; min-height: 100%; border: 0; resize: none; padding: 5px 7px; font: inherit; line-height: inherit; background: #fff; outline: none; display: block; }
+/* Active cell: crisp outline, no animation. */
+.tbl-cell.active { box-shadow: inset 0 0 0 2px var(--focus); z-index: 1; }
+/* The cell input sits over the active cell. Invisible while navigating; the editor while editing. */
+.cell-input {
+  position: absolute; top: 0; left: 0; width: 100%; min-height: 100%; height: 100%; margin: 0; padding: 5px 7px; box-sizing: border-box;
+  border: 0; outline: none; resize: none; overflow: hidden; font: inherit; line-height: inherit; color: transparent; caret-color: transparent;
+  background: transparent; opacity: 0; pointer-events: none; z-index: 2; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.cell-input.editing {
+  opacity: 1; color: var(--text); caret-color: var(--text); background: #fff; pointer-events: auto; z-index: 3; height: auto;
+  box-shadow: inset 0 0 0 2px var(--focus), 0 0 0 3px rgba(182, 164, 238, 0.55), 0 3px 8px rgba(45, 42, 66, 0.2);
+}
+.tbl-cell.editing .cell-text { visibility: hidden; }
 .tbl-cell.flash::before { content: ""; position: absolute; inset: 0; background: var(--accent-butter); animation: flash 1.8s ease-out forwards; pointer-events: none; z-index: -0; mix-blend-mode: multiply; }
 @keyframes flash { 0%, 50% { opacity: 1; } 100% { opacity: 0; } }
 .move-handle { position: absolute; left: -2px; top: -28px; }
 .resize-handle { position: absolute; width: 14px; height: 14px; min-width: 0; padding: 0; background: var(--accent-lavender-strong); cursor: nwse-resize; }
 @media (pointer: coarse) { .resize-handle { width: 22px; height: 22px; } .obj-handle { min-width: 30px; height: 30px; } .move-handle { top: -36px; } }
-.col-resize { position: absolute; top: 0; height: 100%; width: 6px; cursor: col-resize; touch-action: none; z-index: 2; }
+/* Column grips sit on the table's top edge so they never cover cells (merged cells included). */
+.col-resize { position: absolute; top: -10px; height: 12px; width: 8px; cursor: col-resize; touch-action: none; z-index: 4; border-left: 2px solid transparent; }
+.table-obj.selected .col-resize { border-left-color: var(--accent-lavender-strong); }
 .col-resize:hover { background: rgba(91, 73, 214, 0.25); }
 
 .table-bar {

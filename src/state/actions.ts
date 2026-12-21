@@ -17,6 +17,9 @@ import { NotebookDb } from '../persistence/db';
 import { createSeed } from '../persistence/seed';
 import type { SearchHit } from '../search/search';
 import * as H from './history';
+import { flushCellEdits } from '../table/editSession';
+import { setCellText } from '../model/table';
+import type { OpResult, TableObject } from '../model/types';
 import { defaultTools, getState, setState, type LibrarySection, type SortKey, type ToolSettings, type NavRequest } from './store';
 
 /* ------------------------------------------------------------------ toasts */
@@ -93,7 +96,10 @@ async function boot(factory?: IDBFactory) {
 
 /* ------------------------------------------------------------------ screens */
 
-export const showLibrary = () => setState({ screen: 'library' });
+export const showLibrary = () => {
+  flushCellEdits();
+  setState({ screen: 'library' });
+};
 export const showEditor = () => setState({ screen: 'editor' });
 export const toggleSidebar = () => setState((s) => ({ sidebarOpen: !s.sidebarOpen }));
 
@@ -226,8 +232,48 @@ function applyHistory(nbId: string, redo: boolean) {
   if (pane?.notebookId === nbId && pane.pageId !== entry.pageId) navigatePane(pane.id, entry.pageId);
 }
 
-export const undo = (nbId: string) => applyHistory(nbId, false);
-export const redo = (nbId: string) => applyHistory(nbId, true);
+export const undo = (nbId: string) => {
+  flushCellEdits();
+  applyHistory(nbId, false);
+};
+export const redo = (nbId: string) => {
+  flushCellEdits();
+  applyHistory(nbId, true);
+};
+
+/**
+ * Apply an undoable change to one table, always starting from the table as it
+ * is *now* in the store (never from a snapshot captured by a component).
+ * Returns the error message if the operation was refused.
+ */
+export function editTable(nbId: string, pageId: string, tableId: string, fn: (t: TableObject) => OpResult<TableObject> | TableObject, label: string): string | null {
+  let error: string | null = null;
+  editPage(
+    nbId,
+    pageId,
+    (p) => {
+      const cur = p.objects.find((o): o is TableObject => o.type === 'table' && o.id === tableId);
+      if (!cur) {
+        error = 'This table no longer exists.';
+        return p;
+      }
+      const r = fn(cur);
+      const res = 'ok' in r ? r : { ok: true as const, value: r };
+      if (!res.ok) {
+        error = res.error;
+        return p;
+      }
+      return res.value === cur ? p : NB.replaceObject(p, res.value);
+    },
+    label,
+  );
+  return error;
+}
+
+/** Targeted cell write: changes only this cell's text in the current table. */
+export function setTableCellText(nbId: string, pageId: string, tableId: string, row: number, col: number, text: string) {
+  return editTable(nbId, pageId, tableId, (t) => setCellText(t, row, col, text), 'Edit cell');
+}
 
 /** Metadata edits (titles, bookmarks, order) are not part of undo history. */
 function updatePageMeta(nbId: string, pageId: string, patch: Partial<Page>) {
@@ -314,8 +360,14 @@ export function openNotebook(nbId: string, opts: { newTab?: boolean; pageId?: st
   setState({ screen: 'editor' });
 }
 
-export const activateTab = (tabId: string) => wsOp((ws) => WS.activateTab(ws, tabId));
-export const closeTab = (tabId: string) => wsOp((ws) => WS.closeTab(ws, tabId));
+export const activateTab = (tabId: string) => {
+  flushCellEdits();
+  wsOp((ws) => WS.activateTab(ws, tabId));
+};
+export const closeTab = (tabId: string) => {
+  flushCellEdits();
+  wsOp((ws) => WS.closeTab(ws, tabId));
+};
 export const moveTab = (tabId: string, to: number) => wsOp((ws) => WS.moveTab(ws, tabId, to));
 export const closeOtherTabs = (tabId: string) => wsOp((ws) => ({ ...ws, tabs: ws.tabs.filter((t) => t.id === tabId), activeTabId: tabId }));
 export const setActivePane = (paneId: string) => wsOp((ws) => WS.setActivePane(ws, paneId));
@@ -382,6 +434,7 @@ function download(filename: string, text: string) {
 const safeName = (s: string) => s.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().replace(/\s+/g, '-') || 'notebook';
 
 export async function exportNotebooks(ids?: string[]) {
+  flushCellEdits();
   const s = getState();
   const list = ids ? ids.map((id) => s.notebooks[id]).filter(Boolean) : Object.values(s.notebooks).filter((n) => !n.deletedAt);
   const pdfs: PdfFileRecord[] = [];

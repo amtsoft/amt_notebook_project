@@ -1,6 +1,8 @@
 /** Contextual toolbar shown in a pane while one of its tables is selected. */
 import { CELL_BACKGROUNDS } from '../model/catalog';
-import { removeObject, replaceObject } from '../model/notebook';
+import { removeObject } from '../model/notebook';
+import { getState } from '../state/store';
+import { flushCellEdits } from './editSession';
 import * as T from '../model/table';
 import type { OpResult, TableObject } from '../model/types';
 import * as A from '../state/actions';
@@ -16,6 +18,11 @@ interface Props {
   onSelection: (s: TableSelection | null) => void;
 }
 
+function currentTable(nbId: string, pageId: string, tableId: string): TableObject | undefined {
+  const pg = getState().notebooks[nbId]?.pages.find((p) => p.id === pageId);
+  return pg?.objects.find((o): o is TableObject => o.type === 'table' && o.id === tableId);
+}
+
 export function TableBar({ notebookId, pageId, table, selection, onSelection }: Props) {
   const range = selectionRange(table, selection);
   const rows = range.r2 - range.r1 + 1;
@@ -25,14 +32,18 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
     (c) => (c.rowSpan > 1 || c.colSpan > 1) && c.row >= range.r1 && c.row <= range.r2 && c.col >= range.c1 && c.col <= range.c2,
   );
 
-  const commit = (r: OpResult<TableObject> | TableObject, label: string, nextSel?: TableSelection | null) => {
-    const res = 'ok' in r ? r : { ok: true as const, value: r };
-    if (!res.ok) {
-      A.notify(res.error, 'error');
+  /**
+   * Run a table operation: commit any cell being typed into first, then apply
+   * the operation to the table as it is in the store right now.
+   */
+  const commit = (build: (t: TableObject) => OpResult<TableObject> | TableObject, label: string, nextSel?: TableSelection | null) => {
+    flushCellEdits();
+    const err = A.editTable(notebookId, pageId, table.id, build, label);
+    if (err) {
+      A.notify(err, 'error');
       return;
     }
-    A.editPage(notebookId, pageId, (p) => replaceObject(p, res.value), label);
-    const t = res.value;
+    const t = currentTable(notebookId, pageId, table.id) ?? table;
     const clamp = (p: { r: number; c: number }) => ({
       r: Math.min(p.r, T.rowCount(t) - 1),
       c: Math.min(p.c, T.colCount(t) - 1),
@@ -41,8 +52,8 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
     onSelection(s ? { ...s, anchor: clamp(s.anchor), focus: clamp(s.focus), editing: null } : null);
   };
 
-  const repeat = (fn: (t: TableObject) => OpResult<TableObject>, times: number): OpResult<TableObject> => {
-    let t = table;
+  const repeat = (t0: TableObject, fn: (t: TableObject) => OpResult<TableObject>, times: number): OpResult<TableObject> => {
+    let t = t0;
     for (let i = 0; i < times; i++) {
       const r = fn(t);
       if (!r.ok) return r;
@@ -66,26 +77,27 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
         <span className="muted"> · {rows > 1 || cols > 1 ? `${rows}×${cols} selected` : `R${range.r1 + 1} C${range.c1 + 1}`}</span>
       </span>
       <span className="sep" />
-      {btn('rowAdd', 'Insert row above', () => commit(T.insertRow(table, range.r1), 'Insert row', { ...selection, anchor: { r: range.r1 + 1, c: range.c1 }, focus: { r: range.r2 + 1, c: range.c2 } }), false, 'Above')}
-      {btn('rowAdd', 'Insert row below', () => commit(T.insertRow(table, range.r2 + 1), 'Insert row'), false, 'Below')}
-      {btn('rowDel', rows > 1 ? `Delete ${rows} rows` : 'Delete row', () => commit(repeat((t) => T.deleteRow(t, range.r1), rows), 'Delete rows', { ...selection, anchor: one, focus: one }))}
+      {btn('rowAdd', 'Insert row above', () => commit((t) => T.insertRow(t, range.r1), 'Insert row', { ...selection, anchor: { r: range.r1 + 1, c: range.c1 }, focus: { r: range.r2 + 1, c: range.c2 } }), false, 'Above')}
+      {btn('rowAdd', 'Insert row below', () => commit((t) => T.insertRow(t, range.r2 + 1), 'Insert row'), false, 'Below')}
+      {btn('rowDel', rows > 1 ? `Delete ${rows} rows` : 'Delete row', () => commit((t0) => repeat(t0, (t) => T.deleteRow(t, range.r1), rows), 'Delete rows', { ...selection, anchor: one, focus: one }))}
       <span className="sep" />
-      {btn('colAdd', 'Insert column left', () => commit(T.insertColumn(table, range.c1), 'Insert column', { ...selection, anchor: { r: range.r1, c: range.c1 + 1 }, focus: { r: range.r2, c: range.c2 + 1 } }), false, 'Left')}
-      {btn('colAdd', 'Insert column right', () => commit(T.insertColumn(table, range.c2 + 1), 'Insert column'), false, 'Right')}
-      {btn('colDel', cols > 1 ? `Delete ${cols} columns` : 'Delete column', () => commit(repeat((t) => T.deleteColumn(t, range.c1), cols), 'Delete columns', { ...selection, anchor: one, focus: one }))}
+      {btn('colAdd', 'Insert column left', () => commit((t) => T.insertColumn(t, range.c1), 'Insert column', { ...selection, anchor: { r: range.r1, c: range.c1 + 1 }, focus: { r: range.r2, c: range.c2 + 1 } }), false, 'Left')}
+      {btn('colAdd', 'Insert column right', () => commit((t) => T.insertColumn(t, range.c2 + 1), 'Insert column'), false, 'Right')}
+      {btn('colDel', cols > 1 ? `Delete ${cols} columns` : 'Delete column', () => commit((t0) => repeat(t0, (t) => T.deleteColumn(t, range.c1), cols), 'Delete columns', { ...selection, anchor: one, focus: one }))}
       <span className="sep" />
-      {btn('merge', rows * cols > 1 ? 'Merge selected cells' : 'Select two or more cells to merge', () => commit(T.mergeRange(table, range), 'Merge cells', { ...selection, anchor: one, focus: one }), rows * cols < 2, 'Merge')}
+      {btn('merge', rows * cols > 1 ? 'Merge selected cells' : 'Select two or more cells to merge', () => commit((t) => T.mergeRange(t, range), 'Merge cells', { ...selection, anchor: one, focus: one }), rows * cols < 2, 'Merge')}
       {btn(
         'splitCell',
         'Split merged cells',
-        () => {
-          let t = table;
-          for (const c of mergedInRange) {
-            const r = T.splitCell(t, c.row, c.col);
-            if (r.ok) t = r.value;
-          }
-          commit(t, 'Split cells');
-        },
+        () =>
+          commit((t0) => {
+            let t = t0;
+            for (const c of mergedInRange) {
+              const r = T.splitCell(t, c.row, c.col);
+              if (r.ok) t = r.value;
+            }
+            return t;
+          }, 'Split cells'),
         mergedInRange.length === 0 && !(anchorCell && (anchorCell.rowSpan > 1 || anchorCell.colSpan > 1)),
         'Split',
       )}
@@ -99,7 +111,7 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
             CELL_BACKGROUNDS.map((b) => ({
               label: b.name,
               icon: 'paint' as IconName,
-              onSelect: () => commit(T.setRangeBackground(table, range, b.id), 'Cell colour'),
+              onSelect: () => commit((t) => T.setRangeBackground(t, range, b.id), 'Cell colour'),
             })),
           )
         }
@@ -107,15 +119,24 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
         <Icon name="paint" />
         <Icon name="chevronDown" size={10} />
       </button>
-      {btn('eraser', 'Clear cell text', () => commit(T.clearRange(table, range), 'Clear cells'))}
+      {btn('eraser', 'Clear cell text', () => commit((t) => T.clearRange(t, range), 'Clear cells'))}
       <span className="sep" />
       {btn('trash', 'Delete table', () => {
+        flushCellEdits();
         A.editPage(notebookId, pageId, (p) => removeObject(p, table.id), 'Delete table');
         onSelection(null);
         A.notify('Table deleted — ink on the page was kept. Undo with Ctrl+Z.');
       })}
       <span className="spacer" />
-      <button className="btn" onClick={() => onSelection(null)}>Done</button>
+      <button
+        className="btn"
+        onClick={() => {
+          flushCellEdits();
+          onSelection(null);
+        }}
+      >
+        Done
+      </button>
     </div>
   );
 }

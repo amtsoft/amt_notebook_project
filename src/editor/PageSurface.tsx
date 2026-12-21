@@ -76,7 +76,8 @@ export const PageSurface = memo(function PageSurface(p: Props) {
               selection={selection?.kind === 'table' && selection.sel.tableId === o.id ? selection.sel : null}
               flash={flash?.objectId === o.id ? flash : null}
               onSelectionChange={(s) => setSel(s ? { kind: 'table', sel: s } : null)}
-              onCommit={commitObject}
+              onUpdate={(fn, label) => A.editTable(notebookId, pageId, o.id, fn, label)}
+              onCellCommit={(row, col, text) => A.setTableCellText(notebookId, pageId, o.id, row, col, text)}
             />
           ) : (
             <TextBoxView

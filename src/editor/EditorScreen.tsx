@@ -45,7 +45,12 @@ export function EditorScreen() {
       const pane = activePane(s.workspace);
       const tab = activeTab(s.workspace);
       const mod = e.ctrlKey || e.metaKey;
-      const typing = isTyping(document.activeElement);
+      // A selected (not edited) table cell keeps focus in a hidden input. It still
+      // receives the editor's Ctrl/⌘ shortcuts (undo, redo, zoom…), but single
+      // letters are typing, never tool switches.
+      const cellNav = (document.activeElement as HTMLElement | null)?.dataset?.cellInput === 'nav';
+      const typing = isTyping(document.activeElement) && !cellNav;
+      if (e.isComposing || e.keyCode === 229) return;
       const k = e.key.toLowerCase();
 
       if (mod && k === 'k') {
@@ -88,7 +93,7 @@ export function EditorScreen() {
         const i = nb.pages.findIndex((p) => p.id === pane.pageId);
         const next = nb.pages[i + (e.key === 'PageDown' ? 1 : -1)];
         if (next) A.navigatePane(pane.id, next.id);
-      } else if (!mod && !e.altKey) {
+      } else if (!mod && !e.altKey && !cellNav) {
         const map: Record<string, 'select' | 'pen' | 'highlighter' | 'eraser'> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser' };
         if (map[k]) A.setTools({ tool: map[k] });
         else if (k === 'l' && pane) A.updatePane(pane.id, { locked: !pane.locked });
