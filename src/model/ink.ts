@@ -78,3 +78,11 @@ export function simplifyPoints(points: number[], minDist = 0.6): number[] {
   }
   return out.map((v) => Math.round(v * 100) / 100);
 }
+
+/**
+ * Convert a pointer position to page units given the page element's on-screen
+ * rectangle. Independent of zoom: the rectangle already reflects it.
+ */
+export function clientToPage(clientX: number, clientY: number, rect: { left: number; top: number; width: number; height: number }, pageWidth: number, pageHeight: number) {
+  return { x: ((clientX - rect.left) / rect.width) * pageWidth, y: ((clientY - rect.top) / rect.height) * pageHeight };
+}

@@ -56,6 +56,8 @@ export interface AppState {
   /** Pane id that is temporarily expanded to fill the workspace. */
   expandedPaneId: string | null;
   historyVersion: number;
+  /** Extracted PDF text per PDF id (one string per page), for search. Not part of notebooks. */
+  pdfText: Record<string, string[]>;
   toast: Toast | null;
 }
 
@@ -81,6 +83,7 @@ const initial: AppState = {
   nav: {},
   expandedPaneId: null,
   historyVersion: 0,
+  pdfText: {},
   toast: null,
 };
 

@@ -53,14 +53,19 @@ function Motif({ motif }: { motif: CoverMotif }) {
 
 export function NotebookCover({ cover, title, small = false }: { cover: Cover; title?: string; small?: boolean }) {
   return (
-    <div className={`nb-cover cover-${cover.color}${small ? ' small' : ''}`} aria-hidden="true">
+    <div className={`nb-cover cover-${cover.color}${small ? ' small' : ''}${cover.image ? ' has-image' : ''}`} aria-hidden="true">
       <div className="nb-pages" />
       <div className="nb-board">
-        <svg className="nb-motif" viewBox="0 0 132 144" preserveAspectRatio="xMidYMid slice">
-          <Motif motif={cover.motif} />
-        </svg>
+        {cover.image ? (
+          <img className="nb-image" src={cover.image} alt="" draggable={false} />
+        ) : (
+          <svg className="nb-motif" viewBox="0 0 132 144" preserveAspectRatio="xMidYMid slice">
+            <Motif motif={cover.motif} />
+          </svg>
+        )}
         <div className="nb-spine" />
-        {title !== undefined && !small && (
+        {cover.image && !small && <span className="nb-badge">PDF</span>}
+        {title !== undefined && !small && !cover.image && (
           <div className="nb-label">
             <span>{title}</span>
           </div>

@@ -5,6 +5,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { PAPER_TEMPLATES, TEMPLATE_ORDER } from '../model/catalog';
 import { pageLabel } from '../model/notebook';
+import { pageDims } from '../model/pdf';
 import type { Notebook } from '../model/types';
 import { activePane, activeTab } from '../model/workspace';
 import * as A from '../state/actions';
@@ -280,7 +281,7 @@ function PageList() {
                   openMenu(e.clientX, e.clientY, pageMenu(nb, p.id, pane.id));
                 }}
               >
-                <PageThumb page={p} width={nb.pageSize.width} height={nb.pageSize.height} thumbWidth={THUMB} />
+                <PageThumb page={p} width={pageDims(nb, p).width} height={pageDims(nb, p).height} thumbWidth={THUMB} />
               </button>
               <div className="thumb-meta">
                 <span className="thumb-num">{i + 1}</span>

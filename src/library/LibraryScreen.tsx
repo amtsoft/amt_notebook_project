@@ -153,13 +153,14 @@ function NotebookCard({ nb, layout }: { nb: Notebook; layout: 'grid' | 'list' })
         <td className="muted">{nb.pages.length}</td>
         <td className="muted">{fmtDate(nb.deletedAt ?? nb.modifiedAt)}</td>
         <td className="row-actions">
+          {/* The flex wrapper keeps the <td> a real table cell, so its bottom border lines up with the row. */}
           <div className="row-actions-inner">
-          {nb.deletedAt ? (
-            <button className="btn small" onClick={() => A.restoreNotebook(nb.id)}>Restore</button>
-          ) : (
-            star
-          )}
-          {more}
+            {nb.deletedAt ? (
+              <button className="btn small" onClick={() => A.restoreNotebook(nb.id)}>Restore</button>
+            ) : (
+              star
+            )}
+            {more}
           </div>
         </td>
       </tr>
@@ -236,9 +237,10 @@ export function LibraryScreen() {
     return l;
   }, [section, live, trashed, lib.query, lib.sort]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const pdfText = useApp((s) => s.pdfText);
   const contentHits = useMemo(
-    () => (lib.query.trim() && section.kind !== 'trash' ? search(live, lib.query, 20).filter((h) => h.kind !== 'notebook') : []),
-    [lib.query, live, section.kind], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (lib.query.trim() && section.kind !== 'trash' ? search(live, lib.query, 20, pdfText).filter((h) => h.kind !== 'notebook') : []),
+    [lib.query, live, section.kind, pdfText], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const title =
@@ -348,8 +350,21 @@ export function LibraryScreen() {
                 <Icon name="plus" /> New notebook
               </button>
             )}
-            <button className="btn" onClick={A.chooseImportFile} title="Import a .json backup">
-              <Icon name="import" /> Import
+            <button
+              className="btn"
+              title="Import a PDF or a notebook backup"
+              onClick={(e) =>
+                openMenuAt(e.currentTarget, [
+                  {
+                    label: 'Import PDF…',
+                    icon: 'file',
+                    onSelect: () => A.choosePdfFile(section.kind === 'collection' ? section.id : null),
+                  },
+                  { label: 'Restore notebook backup (.json)…', icon: 'restore', onSelect: A.chooseImportFile },
+                ])
+              }
+            >
+              <Icon name="import" /> Import <Icon name="chevronDown" size={10} />
             </button>
             <button className="btn" onClick={() => A.exportNotebooks()} title="Download a backup of all notebooks">
               <Icon name="export" /> Back up all

@@ -11,7 +11,7 @@
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { newId } from '../model/ids';
-import { simplifyPoints, strokesHitAlong } from '../model/ink';
+import { clientToPage, simplifyPoints, strokesHitAlong } from '../model/ink';
 import type { InkStroke } from '../model/types';
 import { getState, type Tool } from '../state/store';
 import { canvasScale, drawHighlighter, drawPenSegments, drawStrokes } from './render';
@@ -86,8 +86,7 @@ export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, t
   }, [strokes, scale, redrawStatic]);
 
   const toPage = (e: { clientX: number; clientY: number }) => {
-    const r = staticRef.current!.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * width, y: ((e.clientY - r.top) / r.height) * height };
+    return clientToPage(e.clientX, e.clientY, staticRef.current!.getBoundingClientRect(), width, height);
   };
 
   const flushActive = () => {

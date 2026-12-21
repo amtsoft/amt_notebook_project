@@ -4,6 +4,7 @@ import { canvasScale, drawStrokes } from '../ink/render';
 import type { Page } from '../model/types';
 import { Paper } from './Paper';
 import { TableView } from '../table/TableView';
+import { PdfPageView } from '../pdf/PdfPageView';
 
 const noop = () => {};
 
@@ -16,7 +17,8 @@ export const PageThumb = memo(function PageThumb({ page, width, height, thumbWid
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setVisible(true), { rootMargin: '200px' });
+    // Mount content near the viewport and unmount it again when far away, so long PDFs do not keep hundreds of bitmaps.
+    const io = new IntersectionObserver((entries) => setVisible(entries[entries.length - 1].isIntersecting), { rootMargin: '600px 0px' });
     io.observe(el);
     return () => io.disconnect();
   }, []);
@@ -38,6 +40,9 @@ export const PageThumb = memo(function PageThumb({ page, width, height, thumbWid
         <>
           <div className="page-content" style={{ width, height, transform: `scale(${zoom})` }} aria-hidden="true">
             <Paper template={page.template} width={width} height={height} />
+            {page.background?.kind === 'pdf' && (
+              <PdfPageView pdfId={page.background.pdfId} pageIndex={page.background.pageIndex} width={width} height={height} zoom={zoom} label="PDF" maxScale={0.5} />
+            )}
             {page.objects.map((o) =>
               o.type === 'table' ? (
                 <TableView key={o.id} table={o} zoom={zoom} editable={false} selection={null} onSelectionChange={noop} onCommit={noop} />

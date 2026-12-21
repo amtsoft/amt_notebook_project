@@ -1,4 +1,4 @@
-# Notebook backup format (version 1)
+# Notebook backup format (version 2)
 
 Backups are plain JSON, created from **Library → Back up all** (every notebook) or a notebook's
 **⋯ → Export backup** (one notebook). **Library → Import** reads either kind.
@@ -6,10 +6,11 @@ Backups are plain JSON, created from **Library → Back up all** (every notebook
 ```jsonc
 {
   "format": "amt-notebook-backup",   // fixed marker
-  "version": 1,                      // bumped when the shape changes; see migrate() in src/model/serialize.ts
+  "version": 2,                      // bumped when the shape changes; see migrate() in src/model/serialize.ts
   "exportedAt": "2026-12-22T01:00:00.000Z",
   "collections": [ { "id": "col_…", "name": "University", "color": "lavender", "createdAt": 1766… } ],
-  "notebooks": [ Notebook, … ]
+  "notebooks": [ Notebook, … ],
+  "pdfs": [ { "id": "pdf_…", "name": "Biology.pdf", "size": 30931, "pageCount": 36, "createdAt": 1766…, "data": "<base64 of the original file>" } ]
 }
 ```
 
@@ -18,7 +19,7 @@ All types are defined in `src/model/types.ts`. In short:
 | Type | Key fields |
 |---|---|
 | `Notebook` | `id`, `title`, `cover {color, motif}`, `collectionId`, `favorite`, `pageSize {id,name,width,height}`, `defaultTemplate`, `pages[]`, `createdAt`, `modifiedAt`, `lastOpenedAt`, `deletedAt`, `presetId` |
-| `Page` | `id`, `title` ("" = show "Page N"), `template` (`blank` `ruled` `grid` `dots` `hanzi`), `bookmarked`, `objects[]`, `strokes[]` |
+| `Page` | `id`, `title` ("" = show "Page N"), `template` (`blank` `ruled` `grid` `dots` `hanzi`), `bookmarked`, `objects[]`, `strokes[]`, optional `size {width,height}` (when different from the notebook), optional `background {kind:"pdf", pdfId, pageIndex}` |
 | `TableObject` | `type:"table"`, `id`, `x`, `y`, `colWidths[]`, `rowHeights[]` (minimum heights), `cells[]` |
 | `TableCell` | `row`, `col`, `rowSpan`, `colSpan`, `text`, optional `background` |
 | `TextObject` | `type:"text"`, `id`, `x`, `y`, `width`, `text`, `fontSize` |
@@ -30,4 +31,12 @@ Rules:
 * **Ink is independent.** Strokes are stored on the page, never on a table or cell. Moving, resizing, merging or deleting a table does not change any stroke.
 * **Pressure.** When `hasPressure` is false every pressure value is 0.5 and the stroke is drawn at constant width.
 * **Tables.** Every grid slot is covered by exactly one cell. Import rejects tables that break this (`validateTable`).
+* **PDFs (v2).** A PDF notebook has `source {kind:"pdf", pdfId, fileName, pageCount}` and one page
+  per PDF page with a `background` pointing at the file and its 0-based page index. Page sizes come from
+  the PDF in points × 96/72, with each page's rotation applied. The original file is stored once in
+  `pdfs` and never modified. A PDF's id is derived from a SHA-256 hash of its content when the browser
+  allows (`pdf_` + 24 hex characters), so the same file is stored only once.
+* **Compatibility.** Version 1 backups (no `pdfs`) are still accepted. If a backup refers to a PDF
+  that is neither in the backup nor already stored, the notebook still imports with its annotations,
+  its pages show "file missing", and the user is told.
 * **Ids on import.** A notebook whose id already exists is imported as a copy with new ids and “(imported)” added to its title; collections are matched by id or name.

@@ -3,9 +3,10 @@
  * Each pane keeps its own page, scroll position, zoom, lock state and
  * object selection. Only pages near the viewport are fully rendered.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PageSurface, type Flash, type ObjectSelection } from '../editor/PageSurface';
 import { pageLabel } from '../model/notebook';
+import { anchorAt, layoutPages, offsetFor, pageAt, pageDims } from '../model/pdf';
 import type { TableObject } from '../model/types';
 import { findPane, MAX_ZOOM, MIN_ZOOM } from '../model/workspace';
 import * as A from '../state/actions';
@@ -44,23 +45,23 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
   const rafId = useRef(0);
 
   const zoom = pane?.zoom ?? 1;
-  const W = nb?.pageSize.width ?? 800;
-  const H = nb?.pageSize.height ?? 1000;
-  const slot = H * zoom + LABEL + GAP;
-  const pages = nb?.pages ?? [];
-  const live = useRef({ slot, pages, pane, zoom });
-  live.current = { slot, pages, pane, zoom };
+  const pages = useMemo(() => nb?.pages ?? [], [nb?.pages]);
+  // Pages may differ in size (PDFs), so slots are laid out individually.
+  const sizes = useMemo(() => (nb ? pages.map((p) => pageDims(nb, p)) : []), [nb?.pageSize, pages]); // eslint-disable-line react-hooks/exhaustive-deps
+  const layout = useMemo(() => layoutPages(sizes, zoom, { pad: PAD, label: LABEL, gap: GAP }), [sizes, zoom]);
+  const live = useRef({ layout, pages, pane, zoom });
+  live.current = { layout, pages, pane, zoom };
 
   const measure = useCallback(() => {
     rafId.current = 0;
     const el = scroller.current;
-    const { slot: s, pages: pg, pane: p } = live.current;
+    const { layout: lay, pages: pg, pane: p } = live.current;
     if (!el || !p || !pg.length) return;
     const st = el.scrollTop, vh = el.clientHeight;
-    const first = Math.max(0, Math.floor((st - PAD) / s));
-    const last = Math.min(pg.length - 1, Math.floor((st + vh - PAD) / s));
+    const first = Math.max(0, pageAt(lay, st));
+    const last = Math.max(first, pageAt(lay, st + vh));
     setVis((v) => (v.first === first && v.last === last ? v : { first, last }));
-    const current = Math.max(0, Math.min(pg.length - 1, Math.floor((st + vh * 0.35 - PAD) / s)));
+    const current = Math.max(0, pageAt(lay, st + vh * 0.35));
     if (pg[current] && pg[current].id !== p.pageId) A.updatePane(paneId, { pageId: pg[current].id });
   }, [paneId]);
 
@@ -81,7 +82,7 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
     if (pane.scrollTop > 0) {
       el.scrollTop = pane.scrollTop;
       el.scrollLeft = pane.scrollLeft;
-    } else if (idx > 0) el.scrollTop = PAD + idx * slot;
+    } else if (idx > 0) el.scrollTop = layout.tops[idx];
     measure();
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -98,21 +99,20 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
     };
   }, [paneId]);
 
-  // Keep the visual centre stable while zooming.
-  const prevSlot = useRef(slot);
-  const prevWidth = useRef(W * zoom);
+  // Keep the visual centre stable while zooming: anchor on page index + fraction.
+  const prevLayout = useRef(layout);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el || prevSlot.current === slot) return;
+    const prev = prevLayout.current;
+    prevLayout.current = layout;
+    if (!el || prev === layout || prev.tops.length !== layout.tops.length || prev.total === layout.total) return;
     const vh = el.clientHeight, vw = el.clientWidth;
-    const f = (el.scrollTop + vh / 2 - PAD) / prevSlot.current;
-    const fx = (el.scrollLeft + vw / 2) / Math.max(1, prevWidth.current);
-    el.scrollTop = f * slot + PAD - vh / 2;
-    el.scrollLeft = fx * W * zoom - vw / 2;
-    prevSlot.current = slot;
-    prevWidth.current = W * zoom;
+    const anchor = anchorAt(prev, el.scrollTop + vh / 2);
+    const fx = (el.scrollLeft + vw / 2) / Math.max(1, prev.maxWidth + 48);
+    el.scrollTop = offsetFor(layout, anchor) - vh / 2;
+    el.scrollLeft = fx * (layout.maxWidth + 48) - vw / 2;
     measure();
-  }, [slot, W, zoom, measure]);
+  }, [layout, measure]);
 
   // Re-measure when the notebook's page count changes or the pane resizes.
   useEffect(() => {
@@ -132,7 +132,7 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
     const el = scroller.current;
     const idx = live.current.pages.findIndex((p) => p.id === nav.pageId);
     if (!el || idx < 0) return;
-    el.scrollTo({ top: PAD + idx * live.current.slot - 6, behavior: 'auto' });
+    el.scrollTo({ top: live.current.layout.tops[idx] - 6, behavior: 'auto' });
     if (nav.highlight) setFlash({ pageId: nav.pageId, flash: { ...nav.highlight, nonce: nav.nonce } });
     measure();
   }, [nav?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -277,9 +277,9 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
         />
       )}
       <div ref={scroller} className={`pane-scroller${tool !== 'select' && !pane.locked ? ' ink-mode' : ''}`} onScroll={onScroll}>
-        <div className="pages" style={{ width: W * zoom + 48, paddingTop: PAD }}>
+        <div className="pages" style={{ width: layout.maxWidth + 48, paddingTop: PAD }}>
           {pages.map((p, i) => (
-            <div key={p.id} className="page-slot" style={{ height: slot }}>
+            <div key={p.id} className="page-slot" style={{ height: layout.heights[i] }}>
               <div className="page-label">
                 <span>{i + 1}</span>
                 <span className="page-label-title">{p.title || ''}</span>
@@ -289,8 +289,8 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
                 <PageSurface
                   notebookId={nb.id}
                   page={p}
-                  width={W}
-                  height={H}
+                  width={sizes[i].width}
+                  height={sizes[i].height}
                   zoom={zoom}
                   tool={tool}
                   locked={pane.locked}
@@ -300,7 +300,7 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
                   onActivate={activate}
                 />
               ) : (
-                <div className="page-placeholder" style={{ width: W * zoom, height: H * zoom }} />
+                <div className="page-placeholder" style={{ width: sizes[i].width * zoom, height: sizes[i].height * zoom }} />
               )}
             </div>
           ))}

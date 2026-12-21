@@ -5,8 +5,8 @@ import { useApp } from '../state/store';
 import { Icon, type IconName } from '../ui/Icon';
 import { search, type SearchHit } from './search';
 
-const KIND_ICON: Record<SearchHit['kind'], IconName> = { notebook: 'notebook', page: 'page', table: 'table', text: 'text' };
-const KIND_LABEL: Record<SearchHit['kind'], string> = { notebook: 'Notebook', page: 'Page', table: 'Table cell', text: 'Text' };
+const KIND_ICON: Record<SearchHit['kind'], IconName> = { notebook: 'notebook', page: 'page', table: 'table', text: 'text', pdf: 'file' };
+const KIND_LABEL: Record<SearchHit['kind'], string> = { notebook: 'Notebook', page: 'Page', table: 'Table cell', text: 'Text', pdf: 'PDF text' };
 
 export function SearchResults({ hits, activeIndex, onPick }: { hits: SearchHit[]; activeIndex: number; onPick: (h: SearchHit) => void }) {
   return (
@@ -40,11 +40,12 @@ export function SearchResults({ hits, activeIndex, onPick }: { hits: SearchHit[]
 
 export function SearchBox({ id = 'global-search', placeholder = 'Search notebooks, pages, tables…' }: { id?: string; placeholder?: string }) {
   const notebooks = useApp((s) => s.notebooks);
+  const pdfText = useApp((s) => s.pdfText);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const hits = useMemo(() => search(Object.values(notebooks), q, 30), [notebooks, q]);
+  const hits = useMemo(() => search(Object.values(notebooks), q, 30, pdfText), [notebooks, q, pdfText]);
 
   const pick = (h: SearchHit) => {
     A.goToSearchHit(h);
@@ -90,7 +91,7 @@ export function SearchBox({ id = 'global-search', placeholder = 'Search notebook
           {hits.length ? (
             <SearchResults hits={hits} activeIndex={active} onPick={pick} />
           ) : (
-            <div className="search-empty">No matches for “{q}”. Search covers notebook titles, page titles, table cells and typed text — not handwriting.</div>
+            <div className="search-empty">No matches for “{q}”. Search covers notebook titles, page titles, table cells, typed text and PDF text — not handwriting or scanned images.</div>
           )}
         </div>
       )}

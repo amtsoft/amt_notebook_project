@@ -11,6 +11,8 @@ import * as A from '../state/actions';
 import type { Tool } from '../state/store';
 import { TableView, type TableSelection } from '../table/TableView';
 import { Paper } from './Paper';
+import { PdfPageView } from '../pdf/PdfPageView';
+import { useApp } from '../state/store';
 import { TextBoxView } from './TextBoxView';
 
 export type ObjectSelection = { kind: 'table'; sel: TableSelection } | { kind: 'text'; id: string } | null;
@@ -40,6 +42,7 @@ export const PageSurface = memo(function PageSurface(p: Props) {
   const { notebookId, page, width, height, zoom, tool, locked, selection, flash, onSelection, onActivate } = p;
   const editable = !locked && tool === 'select';
   const pageId = page.id;
+  const label = useApp((s) => s.notebooks[notebookId]?.title ?? 'PDF');
 
   const commitObject = useCallback(
     (o: PageObject, label: string) => A.editPage(notebookId, pageId, (pg) => replaceObject(pg, o), label),
@@ -60,6 +63,9 @@ export const PageSurface = memo(function PageSurface(p: Props) {
         }}
       >
         <Paper template={page.template} width={width} height={height} />
+        {page.background?.kind === 'pdf' && (
+          <PdfPageView pdfId={page.background.pdfId} pageIndex={page.background.pageIndex} width={width} height={height} zoom={zoom} label={label} />
+        )}
         {page.objects.map((o) =>
           o.type === 'table' ? (
             <TableView

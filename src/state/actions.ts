@@ -4,7 +4,12 @@
  */
 import * as NB from '../model/notebook';
 import { newId } from '../model/ids';
-import { createBackup, ImportError, parseBackup, prepareImport, serializeBackup } from '../model/serialize';
+import { createBackup, decodeBackupPdfs, ImportError, missingPdfIds, parseBackup, prepareImport, referencedPdfIds, serializeBackup } from '../model/serialize';
+import { createPdfNotebook } from '../model/pdf';
+import { contentId, looksLikePdf } from '../model/bytes';
+import type { PdfFileRecord } from '../model/types';
+import { acquireDocument, extractText, openPdfBytes, PdfError, readPageSizes, releaseDocument, rememberPassword, renderCover } from '../pdf/pdfRuntime';
+import { allPdfIds, deletePdfIfUnused, ensureSpaceFor, getPdfRecord, loadAllPdfText, savePdfFile, savePdfText, StorageFullError } from '../persistence/pdfStore';
 import type { Collection, CoverColor, Notebook, Page, PaperTemplateId, Workspace } from '../model/types';
 import * as WS from '../model/workspace';
 import { attachDb, markCollectionsDirty, markNotebookDeleted, markNotebookDirty, markToolsDirty, markWorkspaceDirty, flush } from '../persistence/autosave';
@@ -31,7 +36,7 @@ export function notify(message: string, kind: 'info' | 'error' = 'info') {
 
 let booting: Promise<void> | null = null;
 export function initApp(factory?: IDBFactory) {
-  booting ??= boot(factory);
+  booting ??= boot(factory).then(() => loadPdfText().catch(() => undefined));
   return booting;
 }
 
@@ -146,6 +151,7 @@ export function restoreNotebook(id: string) {
 }
 
 export function deleteForever(id: string) {
+  const gone = getState().notebooks[id];
   setState((s) => {
     const notebooks = { ...s.notebooks };
     delete notebooks[id];
@@ -153,6 +159,8 @@ export function deleteForever(id: string) {
   });
   H.clearHistory(id);
   markNotebookDeleted(id);
+  // Remove the original PDF file once nothing else refers to it.
+  if (gone) for (const pdfId of referencedPdfIds([gone])) void deletePdfIfUnused(pdfId, Object.values(getState().notebooks));
 }
 
 export function emptyTrash() {
@@ -373,10 +381,16 @@ function download(filename: string, text: string) {
 
 const safeName = (s: string) => s.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().replace(/\s+/g, '-') || 'notebook';
 
-export function exportNotebooks(ids?: string[]) {
+export async function exportNotebooks(ids?: string[]) {
   const s = getState();
   const list = ids ? ids.map((id) => s.notebooks[id]).filter(Boolean) : Object.values(s.notebooks).filter((n) => !n.deletedAt);
-  const backup = createBackup(list, s.collections);
+  const pdfs: PdfFileRecord[] = [];
+  for (const pdfId of referencedPdfIds(list)) {
+    const rec = await getPdfRecord(pdfId);
+    if (rec) pdfs.push(rec);
+    else notify('One PDF file could not be found and was left out of the backup; its annotations are included.', 'error');
+  }
+  const backup = createBackup(list, s.collections, pdfs);
   const date = new Date().toISOString().slice(0, 10);
   const name = list.length === 1 && ids ? `${safeName(list[0].title)}-${date}.notebook.json` : `notebook-backup-${date}.json`;
   download(name, serializeBackup(backup));
@@ -386,6 +400,12 @@ export function exportNotebooks(ids?: string[]) {
 export async function importBackupText(text: string): Promise<number> {
   try {
     const backup = parseBackup(text);
+    // PDFs first: write each original file once (ids are content hashes, so duplicates are skipped).
+    const existing = await allPdfIds();
+    const files = decodeBackupPdfs(backup).filter((p) => !existing.has(p.id));
+    await ensureSpaceFor(files.reduce((a, p) => a + p.size, 0));
+    for (const f of files) await savePdfFile(f);
+    const missing = missingPdfIds(backup, existing);
     const s = getState();
     const { notebooks, collections } = prepareImport(backup, new Set(Object.keys(s.notebooks)), s.collections);
     if (collections.length) {
@@ -394,10 +414,12 @@ export async function importBackupText(text: string): Promise<number> {
     }
     notebooks.forEach((n) => putNotebook(n, false));
     await flush();
-    notify(`Imported ${notebooks.length} notebook${notebooks.length === 1 ? '' : 's'}`);
+    files.forEach((f) => void ensurePdfText(f.id, f.name));
+    if (missing.length) notify(`Imported ${notebooks.length} notebook(s). ${missing.length} PDF file(s) were not in the backup, so those pages show annotations only.`, 'error');
+    else notify(`Imported ${notebooks.length} notebook${notebooks.length === 1 ? '' : 's'}${files.length ? ` and ${files.length} PDF${files.length === 1 ? '' : 's'}` : ''}`);
     return notebooks.length;
   } catch (e) {
-    notify(e instanceof ImportError ? e.message : `Import failed: ${(e as Error).message}`, 'error');
+    notify(e instanceof ImportError || e instanceof StorageFullError ? e.message : `Import failed: ${(e as Error).message}`, 'error');
     return 0;
   }
 }
@@ -411,4 +433,83 @@ export function chooseImportFile() {
     if (f) await importBackupText(await f.text());
   };
   input.click();
+}
+
+/* ------------------------------------------------------------------ PDFs */
+
+const MAX_PDF_BYTES = 500 * 1024 * 1024;
+
+/** Import a PDF file as a new library entry. Returns the notebook id, or null on failure. */
+export async function importPdfFile(file: File, collectionId: string | null = null): Promise<string | null> {
+  const label = file.name || 'document.pdf';
+  try {
+    if (file.size > MAX_PDF_BYTES) throw new PdfError('invalid', `“${label}” is larger than 500 MB, which this prototype does not support.`);
+    const bytes = await file.arrayBuffer();
+    if (!looksLikePdf(bytes)) throw new PdfError('invalid', `“${label}” is not a PDF file.`);
+    await ensureSpaceFor(bytes.byteLength);
+    notify(`Opening “${label}”…`);
+    const { doc, password } = await openPdfBytes(bytes, label);
+    try {
+      const sizes = await readPageSizes(doc, (done, total) => total > 40 && notify(`Reading pages… ${done} / ${total}`));
+      if (!sizes.length) throw new PdfError('invalid', `“${label}” has no pages.`);
+      const cover = await renderCover(doc).catch(() => undefined);
+      const id = await contentId(bytes, () => newId('pdf'));
+      if (password) rememberPassword(id, password);
+      const rec: PdfFileRecord = { id, name: label, size: bytes.byteLength, pageCount: sizes.length, data: bytes, createdAt: Date.now() };
+      // The original file is written once, before the notebook that refers to it.
+      if (!(await allPdfIds()).has(id)) await savePdfFile(rec);
+      const nb = createPdfNotebook({ title: '', fileName: label, pdfId: id, pageSizesPt: sizes, coverImage: cover, collectionId });
+      putNotebook(nb, false);
+      await flush();
+      notify(`Imported “${nb.title}” (${sizes.length} page${sizes.length === 1 ? '' : 's'})`);
+      void ensurePdfText(id, label);
+      return nb.id;
+    } finally {
+      void doc.destroy();
+    }
+  } catch (e) {
+    const msg = e instanceof PdfError || e instanceof StorageFullError ? e.message : `Could not import “${label}”: ${(e as Error)?.message ?? 'unknown error'}`;
+    notify(msg, 'error');
+    return null;
+  }
+}
+
+export function choosePdfFile(collectionId: string | null = null) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.pdf,application/pdf';
+  input.multiple = true;
+  input.onchange = async () => {
+    for (const f of Array.from(input.files ?? [])) await importPdfFile(f, collectionId);
+  };
+  input.click();
+}
+
+const extracting = new Set<string>();
+/** Extract selectable text for search, in the background, once per PDF. */
+export async function ensurePdfText(pdfId: string, label: string) {
+  if (getState().pdfText[pdfId] || extracting.has(pdfId)) return;
+  extracting.add(pdfId);
+  try {
+    const doc = await acquireDocument(pdfId, label);
+    try {
+      const pages = await extractText(doc);
+      setState((s) => ({ pdfText: { ...s.pdfText, [pdfId]: pages } }));
+      await savePdfText(pdfId, pages);
+    } finally {
+      releaseDocument(pdfId);
+    }
+  } catch {
+    // Text is only for search; a locked or damaged file simply stays unsearchable.
+  } finally {
+    extracting.delete(pdfId);
+  }
+}
+
+/** After boot: load stored PDF text, and extract text for PDFs that have none yet. */
+export async function loadPdfText() {
+  const text = await loadAllPdfText();
+  setState({ pdfText: text });
+  const nbs = Object.values(getState().notebooks).filter((n) => n.source?.kind === 'pdf' && !n.deletedAt);
+  for (const n of nbs) if (n.source && !text[n.source.pdfId]) void ensurePdfText(n.source.pdfId, n.source.fileName);
 }

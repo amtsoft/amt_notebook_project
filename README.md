@@ -49,7 +49,8 @@ Everything in them can be edited or deleted.
 * New notebook dialog: title, cover colour and style, collection, page size (A4, A4 landscape,
   Letter, A5, square), paper (blank, ruled, grid, dot grid, Chinese character grid) and a starter
   preset (General, Language practice, Weekly planning).
-* Import and export JSON backups. Back up all notebooks at once.
+* Import PDFs and JSON backups from **Import**. Back up all notebooks at once; backups include
+  the original PDF files.
 
 ### Editor
 * Top toolbar, notebook tree sidebar, tab bar, workspace and status bar.
@@ -107,8 +108,28 @@ Everything in them can be edited or deleted.
   are refused with an explanation, so a table is never left corrupted.
 * Switch to the pen and write straight over the table.
 
+### PDF import and annotation
+* **Library → Import → Import PDF…** adds a PDF as a library entry, using its first page as the
+  cover. PDFs can be renamed, favourited, filed in collections, searched, trashed, restored and
+  deleted like any notebook. You can choose several files at once.
+* PDFs open in the normal editor. Each original page is drawn as the page background at its own
+  size and orientation (portrait, landscape and rotated pages are all supported).
+* Pen, highlighter, eraser, tables and text boxes all work on top of PDF pages. Ink is stored
+  separately from the PDF and from tables, in page coordinates, so it stays aligned at every zoom.
+* PDFs work in tabs, split views (beside a notebook, or as two independent views of the same
+  PDF) and reference mode. Page thumbnails appear in the sidebar. Blank pages can be added to
+  a PDF notebook.
+* Pages render only near the viewport. Obsolete renders are cancelled, bitmaps are freed when
+  pages scroll away, and every view of the same PDF shares one loaded document. That document
+  is unloaded 20 seconds after its last view closes.
+* Selectable text in the PDF is extracted in the background (no OCR) and included in search.
+* Clear errors for files that aren't PDFs, damaged PDFs, PDFs larger than 500 MB, and too
+  little browser storage. Password-protected PDFs prompt for the password, which is kept only in
+  memory for the session and asked for again after a refresh. A page that can't be unlocked shows
+  an **Enter password** button.
+
 ### Search
-* Searches notebook titles, page titles, table cells and typed text boxes.
+* Searches notebook titles, page titles, table cells, typed text boxes and PDF text.
 * Each result shows the notebook, page and cell. Choosing a result opens the notebook, scrolls
   to the page and flashes the matching cell.
 * Ctrl/⌘ K focuses search in the editor.
@@ -122,9 +143,39 @@ Everything in them can be edited or deleted.
 
 Press **?** in the editor for the full list of keyboard shortcuts.
 
+## Dependencies
+
+| Package | Why | Licence |
+|---|---|---|
+| react, react-dom 18 | UI | MIT |
+| **pdfjs-dist 5.7** (new in 0.2) | Mozilla PDF.js: PDF parsing, rendering and text extraction. Loaded on demand, so the app starts as fast as before. | Apache-2.0 |
+| vite, typescript, vitest, fake-indexeddb (dev) | build, types, tests | MIT / Apache-2.0 |
+
+## Database migrations
+
+The IndexedDB database `amt-notebook` is versioned. Upgrades only **add** object stores and never
+rewrite existing records.
+
+| Version | Change |
+|---|---|
+| 1 | `notebooks`, `collections`, `meta` |
+| 2 (0.2) | adds `pdfs` (original PDF files, written once at import) and `pdfText` (extracted text for search) |
+
+Opening 0.2 on a browser that has 0.1 data upgrades it automatically, and existing notebooks,
+ink, tabs and settings are kept (tested). If an old version of the app is still open in another
+tab, it is asked to close its connection so the upgrade can go ahead.
+
+The backup file format is now version 2 (adds `pdfs`). Version 1 backups still import. See
+[docs/FORMAT.md](docs/FORMAT.md).
+
 ## Tests
 
-`npm test` runs 34 unit tests covering:
+`npm test` runs 55 unit tests. The 21 new ones cover PDF coordinates and render scaling,
+variable-size page layout and zoom anchoring, PDF notebook metadata, base64 and content ids,
+backup v2 (round trip, v1 compatibility, damaged files, missing PDFs), the IndexedDB v1 → v2
+upgrade, PDF file storage independent of annotation saves, and PDF text search.
+
+The original 34 cover:
 * table merge, split, insert and delete with merged cells, plus a 400-step random sequence
   that must always leave a valid table;
 * backup serialisation: round trip, version check, corrupt-table rejection and conflicting-id
@@ -134,7 +185,7 @@ Press **?** in the editor for the full list of keyboard shortcuts.
 * workspace tab and pane operations and restore sanitising;
 * search.
 
-All twelve acceptance workflows (A–L) were also run in headless Chrome against the production
+All twelve original acceptance workflows (A–L) and the ten PDF workflows were also run in headless Chrome against the production
 build, along with touch input (drawing, scrolling, long-press menus).
 
 `window.__notebook.getState()` gives read-only access to app state, for debugging and browser
@@ -156,7 +207,14 @@ These were left out on purpose to keep the first build reliable:
   confirmation but can't be undone.
 * **Rich text** in text boxes. They hold plain text with an adjustable size.
 * **Table extras:** row-height dragging, copying and pasting ranges, sorting.
-* **Importing images or PDFs.** *Import* reads Notebook JSON backups only.
+* **PDF limitations:**
+  * PDF text can't be selected or copied in the editor (no text layer), and links and form
+    fields aren't interactive.
+  * Annotations can't be exported back into a PDF file.
+  * Scanned PDFs have no searchable text (no OCR).
+  * Backups store PDFs as base64, which makes them about a third larger than the PDF files.
+  * The original PDF content can't be edited.
+* **Importing images.**
 * **Dark mode.** The theme tokens are ready (`[data-theme="dark"]` in `theme/tokens.css`), but the
   dark theme hasn't been designed.
 * **Out of scope for this build:** AI features, handwriting recognition, audio, sync, accounts,

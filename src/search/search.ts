@@ -8,7 +8,7 @@
 import { pageLabel } from '../model/notebook';
 import type { Notebook, Page, PageObject } from '../model/types';
 
-export type SearchKind = 'notebook' | 'page' | 'table' | 'text';
+export type SearchKind = 'notebook' | 'page' | 'table' | 'text' | 'pdf';
 
 export interface SearchEntry {
   kind: SearchKind;
@@ -19,6 +19,8 @@ export interface SearchEntry {
   text: string;
   /** Human-readable location, e.g. "Reading Notes › Chapter 2". */
   location: string;
+  /** Cached lower-case text (long PDF pages are lower-cased once). */
+  lower?: string;
 }
 
 export interface SearchHit extends SearchEntry {
@@ -71,17 +73,34 @@ export function entriesFor(nb: Notebook): SearchEntry[] {
   return e;
 }
 
-const KIND_WEIGHT: Record<SearchKind, number> = { notebook: 40, page: 30, table: 10, text: 10 };
+/** Selectable text of PDF pages (extracted with PDF.js, no OCR), keyed by PDF id. */
+export type PdfTextIndex = Record<string, string[]>;
 
-export function search(notebooks: Notebook[], query: string, limit = 50): SearchHit[] {
+const pdfCache = new WeakMap<Notebook, { text: PdfTextIndex; entries: SearchEntry[] }>();
+export function pdfEntriesFor(nb: Notebook, text: PdfTextIndex): SearchEntry[] {
+  const hit = pdfCache.get(nb);
+  if (hit && hit.text === text) return hit.entries;
+  const entries: SearchEntry[] = [];
+  nb.pages.forEach((page) => {
+    const bg = page.background;
+    const t = bg?.kind === 'pdf' ? text[bg.pdfId]?.[bg.pageIndex] : undefined;
+    if (t) entries.push({ kind: 'pdf', notebookId: nb.id, pageId: page.id, text: t, lower: t.toLowerCase(), location: `${nb.title} › ${pageLabel(nb, page.id)}` });
+  });
+  pdfCache.set(nb, { text, entries });
+  return entries;
+}
+
+const KIND_WEIGHT: Record<SearchKind, number> = { notebook: 40, page: 30, table: 10, text: 10, pdf: 5 };
+
+export function search(notebooks: Notebook[], query: string, limit = 50, pdfText: PdfTextIndex = {}): SearchHit[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const terms = q.split(/\s+/);
   const hits: SearchHit[] = [];
   for (const nb of notebooks) {
     if (nb.deletedAt) continue;
-    for (const e of entriesFor(nb)) {
-      const lower = e.text.toLowerCase();
+    for (const e of [...entriesFor(nb), ...pdfEntriesFor(nb, pdfText)]) {
+      const lower = e.lower ?? e.text.toLowerCase();
       if (!terms.every((t) => lower.includes(t))) continue;
       const at = lower.indexOf(terms[0]);
       const start = Math.max(0, at - 30);

@@ -5,14 +5,24 @@
  *   notebooks   – one record per notebook (pages, objects and ink included)
  *   collections – one record per collection
  *   meta        – small key/value records: workspace layout, tool settings, flags
+ *   pdfs        – (v2) original PDF files, one record per file, written once at import
+ *   pdfText     – (v2) text extracted from each PDF page, for search
+ *
+ * Migrations (onupgradeneeded only ever *adds* stores; existing data is untouched):
+ *   v1 → v2  add `pdfs` and `pdfText`.
  *
  * The workspace is stored separately from notebook content so that tab and
  * scroll changes never rewrite notebook data.
  */
-import type { Collection, Notebook } from '../model/types';
+import type { Collection, Notebook, PdfFileRecord } from '../model/types';
 
 export const DB_NAME = 'amt-notebook';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
+
+export interface PdfTextRecord {
+  id: string;
+  pages: string[];
+}
 
 const req = <T>(r: IDBRequest<T>) =>
   new Promise<T>((resolve, reject) => {
@@ -38,20 +48,29 @@ export interface StoredState {
 export class NotebookDb {
   private constructor(private db: IDBDatabase) {}
 
-  static async open(factory: IDBFactory | undefined = globalThis.indexedDB): Promise<NotebookDb> {
+  static async open(factory: IDBFactory | undefined = globalThis.indexedDB, version = DB_VERSION): Promise<NotebookDb> {
     if (!factory) throw new StorageUnavailableError('This browser does not provide IndexedDB.');
-    const open = factory.open(DB_NAME, DB_VERSION);
+    const open = factory.open(DB_NAME, version);
     open.onupgradeneeded = () => {
       const db = open.result;
+      // v1
       if (!db.objectStoreNames.contains('notebooks')) db.createObjectStore('notebooks', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('collections')) db.createObjectStore('collections', { keyPath: 'id' });
       if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
+      // v2
+      if (version >= 2) {
+        if (!db.objectStoreNames.contains('pdfs')) db.createObjectStore('pdfs', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('pdfText')) db.createObjectStore('pdfText', { keyPath: 'id' });
+      }
     };
+    open.onblocked = () => console.warn('Notebook storage upgrade is waiting for other open tabs of this app to close.');
     try {
       const db = await Promise.race([
         req(open),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Opening storage timed out')), 8000)),
       ]);
+      // Let a newer version in another tab upgrade the database.
+      db.onversionchange = () => db.close();
       return new NotebookDb(db);
     } catch (e) {
       throw new StorageUnavailableError(
@@ -93,6 +112,42 @@ export class NotebookDb {
     const tx = this.db.transaction('meta', 'readwrite');
     tx.objectStore('meta').put(value, key);
     await done(tx);
+  }
+
+  /* ---------------- PDFs (v2) */
+
+  async savePdf(rec: PdfFileRecord): Promise<void> {
+    const tx = this.db.transaction('pdfs', 'readwrite');
+    tx.objectStore('pdfs').put(rec);
+    await done(tx);
+  }
+
+  async getPdf(id: string): Promise<PdfFileRecord | undefined> {
+    const tx = this.db.transaction('pdfs', 'readonly');
+    return req(tx.objectStore('pdfs').get(id) as IDBRequest<PdfFileRecord | undefined>);
+  }
+
+  async pdfIds(): Promise<string[]> {
+    const tx = this.db.transaction('pdfs', 'readonly');
+    return (await req(tx.objectStore('pdfs').getAllKeys())).map(String);
+  }
+
+  async deletePdf(id: string): Promise<void> {
+    const tx = this.db.transaction(['pdfs', 'pdfText'], 'readwrite');
+    tx.objectStore('pdfs').delete(id);
+    tx.objectStore('pdfText').delete(id);
+    await done(tx);
+  }
+
+  async savePdfText(rec: PdfTextRecord): Promise<void> {
+    const tx = this.db.transaction('pdfText', 'readwrite');
+    tx.objectStore('pdfText').put(rec);
+    await done(tx);
+  }
+
+  async loadPdfText(): Promise<PdfTextRecord[]> {
+    const tx = this.db.transaction('pdfText', 'readonly');
+    return req(tx.objectStore('pdfText').getAll() as IDBRequest<PdfTextRecord[]>);
   }
 
   close() {

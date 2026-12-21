@@ -22,6 +22,7 @@ export function attachDb(d: NotebookDb | null) {
 }
 
 export const hasStorage = () => db !== null;
+export const getDb = () => db;
 
 function schedule(contentChange: boolean) {
   if (!db) return;

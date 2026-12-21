@@ -69,7 +69,7 @@ export function Dialog({
 /* ---------------------------------------------------- prompt / confirm */
 
 type Pending =
-  | { kind: 'prompt'; title: string; label: string; value: string; okLabel: string; resolve: (v: string | null) => void }
+  | { kind: 'prompt'; title: string; label: string; value: string; okLabel: string; secret: boolean; resolve: (v: string | null) => void }
   | { kind: 'confirm'; title: string; message: string; okLabel: string; danger: boolean; resolve: (v: boolean) => void };
 
 let pending: Pending | null = null;
@@ -79,8 +79,9 @@ const set = (p: Pending | null) => {
   subs.forEach((s) => s());
 };
 
-export const promptText = (title: string, label: string, value = '', okLabel = 'OK') =>
-  new Promise<string | null>((resolve) => set({ kind: 'prompt', title, label, value, okLabel, resolve }));
+/** `secret` shows a password field; the value is never stored by the dialog. */
+export const promptText = (title: string, label: string, value = '', okLabel = 'OK', secret = false) =>
+  new Promise<string | null>((resolve) => set({ kind: 'prompt', title, label, value, okLabel, secret, resolve }));
 
 export const confirmDialog = (title: string, message: string, okLabel = 'OK', danger = false) =>
   new Promise<boolean>((resolve) => set({ kind: 'confirm', title, message, okLabel, danger, resolve }));
@@ -106,6 +107,8 @@ function PromptBody({ p }: { p: Extract<Pending, { kind: 'prompt' }> }) {
         <span>{p.label}</span>
         <input
           autoFocus
+          type={p.secret ? 'password' : 'text'}
+          autoComplete={p.secret ? 'off' : undefined}
           value={v}
           onChange={(e) => setV(e.target.value)}
           onFocus={(e) => e.currentTarget.select()}

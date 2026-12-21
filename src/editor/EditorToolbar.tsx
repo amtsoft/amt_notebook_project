@@ -2,8 +2,9 @@
 import { useState } from 'react';
 import { HIGHLIGHTER_WIDTHS, INK_COLORS, PEN_WIDTHS } from '../model/catalog';
 import { addObject } from '../model/notebook';
+import { pageDims } from '../model/pdf';
 import { createTable, tableSize } from '../model/table';
-import type { Notebook, PageObject, TextObject } from '../model/types';
+import type { PageObject, TextObject } from '../model/types';
 import { newId } from '../model/ids';
 import { activePane, activeTab, MAX_PANES } from '../model/workspace';
 import { SearchBox } from '../search/SearchBox';
@@ -28,7 +29,7 @@ function objectBottom(o: PageObject) {
 }
 
 /** Insert an object into the active pane's current page and select it. */
-export function insertObject(make: (nb: Notebook, y: number) => PageObject) {
+export function insertObject(make: (size: { width: number; height: number }, y: number) => PageObject) {
   const s = getState();
   const pane = activePane(s.workspace);
   if (!pane) return A.notify('Open a notebook first.', 'error');
@@ -38,9 +39,10 @@ export function insertObject(make: (nb: Notebook, y: number) => PageObject) {
   if (!nb || !page) return;
   const lowest = Math.max(56, ...page.objects.map(objectBottom));
   let y = lowest + 28;
-  const obj = make(nb, y);
+  const dims = pageDims(nb, page);
+  const obj = make(dims, y);
   const h = obj.type === 'table' ? tableSize(obj).height : 40;
-  if (y + h > nb.pageSize.height - 24) y = Math.max(24, nb.pageSize.height - h - 40);
+  if (y + h > dims.height - 24) y = Math.max(24, dims.height - h - 40);
   obj.y = Math.round(y);
   A.editPage(nb.id, page.id, (p) => addObject(p, obj), obj.type === 'table' ? 'Insert table' : 'Insert text');
   A.setTools({ tool: 'select' });
@@ -54,8 +56,8 @@ function InsertTableDialog({ onClose }: { onClose: () => void }) {
   const [hover, setHover] = useState<{ r: number; c: number } | null>(null);
   const insert = (r: number, c: number) => {
     onClose();
-    insertObject((nb, y) => {
-      const colWidth = Math.max(60, Math.min(160, Math.floor((nb.pageSize.width - 96) / c)));
+    insertObject((size, y) => {
+      const colWidth = Math.max(60, Math.min(160, Math.floor((size.width - 96) / c)));
       return createTable({ x: 48, y, rows: r, cols: c, colWidth });
     });
   };
@@ -194,7 +196,7 @@ export function EditorToolbar({ onHelp }: { onHelp: () => void }) {
         disabled={!pane || pane.locked}
         title="Insert text box"
         onClick={() =>
-          insertObject((nb, y): TextObject => ({ type: 'text', id: newId('txt'), x: 56, y, width: Math.min(520, nb.pageSize.width - 112), text: '', fontSize: 15 }))
+          insertObject((size, y): TextObject => ({ type: 'text', id: newId('txt'), x: 56, y, width: Math.min(520, size.width - 112), text: '', fontSize: 15 }))
         }
       >
         <Icon name="text" /> <span className="hide-narrow">Text</span>
@@ -221,7 +223,8 @@ export function EditorToolbar({ onHelp }: { onHelp: () => void }) {
                 onSelect: () => {
                   const el = document.querySelector(`[data-pane-id="${pane.id}"] .pane-scroller`);
                   const nb = getState().notebooks[pane.notebookId];
-                  if (el && nb) setZoom((el.clientWidth - 56) / nb.pageSize.width);
+                  const pg = nb?.pages.find((p) => p.id === pane.pageId) ?? nb?.pages[0];
+                  if (el && nb && pg) setZoom((el.clientWidth - 56) / pageDims(nb, pg).width);
                 },
               },
             ])

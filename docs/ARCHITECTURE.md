@@ -17,6 +17,7 @@ src/
   editor/       Editor screen, toolbar, sidebar, page surface, paper, thumbnails, status bar.
   workspace/    Tab bar, pane layout + divider, pane view, pointer drag-and-drop.
   library/      Library screen, notebook covers, New notebook dialog.
+  pdf/          PDF.js runtime (shared documents, render queue, text, covers) and PdfPageView.
   ui/           Shared pieces: icons, menus/context menus, dialogs.
   theme/        tokens.css (theme variables) and app.css (all component styles).
   app/          App shell: boot, screen switching, global overlays.
@@ -76,12 +77,27 @@ and says so in a banner.
 objects/strokes before and after. Because pages are immutable values this is cheap. Metadata
 changes (titles, bookmarks, order) are not in the undo stack.
 
+**11. PDFs are notebooks with page backgrounds (0.2).** Importing a PDF creates an ordinary
+notebook whose pages carry `background: {pdfId, pageIndex}` and their own `size`. Everything else
+(tabs, splits, reference mode, ink, tables, undo, thumbnails, search) works unchanged because it
+already works on notebooks. The original file lives in its own IndexedDB store (`pdfs`), so saving
+ink rewrites only the small notebook record, never the PDF. Pure helpers (sizes, render scale,
+variable-height layout, zoom anchoring) are in `model/pdf.ts` and are unit-tested.
+
+**12. One PDF.js document per file, rendered on demand.** `pdf/pdfRuntime.ts` loads PDF.js lazily
+and keeps a reference-counted `PDFDocumentProxy` per PDF id, shared by all panes and thumbnails.
+After 20 s with no users the document is destroyed. `PdfPageView` exists only for pages near the
+viewport. It renders through a queue (max 3 at once), cancels obsolete renders, debounces and
+quantises zoom so small changes reuse the bitmap, keeps the old bitmap visible until the new one is
+ready, and frees its canvas on unmount. The PDF bitmap sits inside the scaled page content and the
+ink canvas covers the same page box, so both always line up.
+
 ## Where to extend
 
 * **Discipline presets** — add entries to `PRESETS` in `model/catalog.ts` (page formats,
   starter tables). The New notebook dialog lists them automatically.
 * **New searchable content** (OCR text, PDF text) — add an indexer in `search/search.ts`.
-* **New page objects** (images, PDF pages) — add a type to `PageObject`, a renderer in
+* **New page objects** (images) — add a type to `PageObject`, a renderer in
   `PageSurface`, and an indexer if it has text.
 * **Three panes** — raise `MAX_PANES` and check the layout at small widths.
 * **Per-page storage** — if notebooks grow large, split the `notebooks` store into a

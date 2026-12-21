@@ -40,6 +40,8 @@ export type CoverMotif = 'plain' | 'dots' | 'waves' | 'stripes' | 'stars' | 'lea
 export interface NotebookCover {
   color: CoverColor;
   motif: CoverMotif;
+  /** Optional small image (data URL), e.g. the first page of an imported PDF. */
+  image?: string;
 }
 
 /* ------------------------------------------------------------------ Ink */
@@ -110,11 +112,23 @@ export type PageObject = TableObject | TextObject;
 
 /* ------------------------------------------------------------------ Pages */
 
+/** A page of an imported PDF drawn underneath everything else on the page. */
+export interface PdfBackground {
+  kind: 'pdf';
+  pdfId: Id;
+  /** 0-based page index in the PDF. */
+  pageIndex: number;
+}
+
 export interface Page {
   id: Id;
   /** Empty string means "show the default name" (Page N). */
   title: string;
   template: PaperTemplateId;
+  /** Page size in page units when it differs from the notebook's (e.g. PDF pages). */
+  size?: { width: number; height: number };
+  /** Original document page shown as the background. Never modified by annotation. */
+  background?: PdfBackground;
   bookmarked: boolean;
   objects: PageObject[];
   /** Ink is stored independently of objects and always drawn on top. */
@@ -141,6 +155,21 @@ export interface Notebook {
   deletedAt: Timestamp | null;
   /** Preset used to create the notebook, for future discipline presets. */
   presetId?: string;
+  /** Set for notebooks created by importing a PDF. */
+  source?: { kind: 'pdf'; pdfId: Id; fileName: string; pageCount: number };
+}
+
+/**
+ * An imported PDF file. Stored once in its own IndexedDB store, separate from
+ * the notebook and its annotations, and never rewritten when ink is saved.
+ */
+export interface PdfFileRecord {
+  id: Id;
+  name: string;
+  size: number;
+  pageCount: number;
+  data: ArrayBuffer;
+  createdAt: Timestamp;
 }
 
 export interface Collection {
