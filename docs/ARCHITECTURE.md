@@ -92,6 +92,20 @@ quantises zoom so small changes reuse the bitmap, keeps the old bitmap visible u
 ready, and frees its canvas on unmount. The PDF bitmap sits inside the scaled page content and the
 ink canvas covers the same page box, so both always line up.
 
+**13. Table cell input (0.2.1).** While a table is selected, one persistent `<textarea>` (the
+"cell input") is placed over the active cell with CSS grid placement and has keyboard focus. In
+selected mode it is invisible and empty. Navigation keys are handled on it, and any text input
+(typing, paste, `compositionstart`) turns it into the visible editor *in place*. Focus never
+jumps between elements, so the first keystroke and IME compositions are never lost, and nothing
+depends on timers or on the order of blur and pointer events. The edit session (cell, original
+text) lives in a ref and is committed at most once, through a *targeted* action
+(`setTableCellText`) that applies the text to the table as it is in the store at that moment.
+Structural operations use `editTable(fn)`, which also starts from the current table. Anything that
+changes a table, undoes, switches tabs or leaves the page first calls `flushCellEdits()`.
+Navigation is pure and separately tested (`model/tableNav.ts`): positions are grid coordinates,
+the visible cell is the one covering the position, and moves leave the current (merged) cell
+from its edge.
+
 ## Where to extend
 
 * **Discipline presets** — add entries to `PRESETS` in `model/catalog.ts` (page formats,

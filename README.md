@@ -128,6 +128,35 @@ Everything in them can be edited or deleted.
   memory for the session and asked for again after a refresh. A page that can't be unlocked shows
   an **Enter password** button.
 
+### Table keyboard behaviour (0.2.1)
+
+A table has two clear states: a cell is **selected** (lavender fill, outline) or being **edited**
+(white editor with a ring and a caret).
+
+| Key | Cell selected | Editing a cell |
+|---|---|---|
+| typing, paste, IME | starts editing and **replaces** the content (first character kept) | inserts text |
+| Enter | move down | commit, move down |
+| Shift+Enter | move up | new line inside the cell |
+| Tab / Shift+Tab | next / previous cell, wrapping across rows; stays put at the first/last cell | commit, then move the same way |
+| Arrow keys | move one cell (merged cells count as one) | move the caret |
+| Shift+Arrow | extend the selected range | select text |
+| F2, double-click | edit, keeping the content (caret at the end) | – |
+| Escape | deselect the table | cancel; the cell keeps its previous value |
+| Delete / Backspace | clear the selected cells (undoable) | delete text |
+| Ctrl/⌘+C, X, V | copy, cut or paste cells (tab-separated) | normal text copy, cut, paste |
+| Ctrl/⌘+Z, Shift+Z | notebook undo / redo (one step per committed edit) | the editor's own text undo |
+| Alt+Arrow | nudge the table | – |
+
+An edit is also committed when you click another cell, click outside the table, switch tabs,
+notebooks or panes, use a table-bar command, undo, or leave the page. While an input method is
+composing (Chinese, Japanese, Korean), Enter, Tab and the arrow keys belong to the IME, so
+choosing a candidate never commits or leaves the cell.
+
+**Same table in two panes.** Both panes show the same data and update live. Each commit changes
+only the cell it was made in. If two panes edit the *same* cell, the last commit wins. A pane that
+opened a cell but didn't change it never overwrites a value saved from the other pane.
+
 ### Search
 * Searches notebook titles, page titles, table cells, typed text boxes and PDF text.
 * Each result shows the notebook, page and cell. Choosing a result opens the notebook, scrolls
@@ -150,6 +179,7 @@ Press **?** in the editor for the full list of keyboard shortcuts.
 | react, react-dom 18 | UI | MIT |
 | **pdfjs-dist 5.7** (new in 0.2) | Mozilla PDF.js: PDF parsing, rendering and text extraction. Loaded on demand, so the app starts as fast as before. | Apache-2.0 |
 | vite, typescript, vitest, fake-indexeddb (dev) | build, types, tests | MIT / Apache-2.0 |
+| @playwright/test (dev, 0.2.1) | browser tests for table input | Apache-2.0 |
 
 ## Database migrations
 
@@ -170,7 +200,16 @@ The backup file format is now version 2 (adds `pdfs`). Version 1 backups still i
 
 ## Tests
 
-`npm test` runs 55 unit tests. The 21 new ones cover PDF coordinates and render scaling,
+`npm test` runs 63 unit tests (Vitest). `npm run test:browser` runs 18 browser scenarios with
+Playwright, each twice: against the dev server (React Strict Mode) and against the production
+build, so 36 runs in total. They cover selecting and typing, keeping the first character, F2 and
+double-click editing, Enter, Tab, Shift+Tab and arrow keys, Escape, clicking away, rapid entry,
+switching notebooks mid-edit, refreshing, merged cells, Chinese, Japanese and Korean IME
+composition (including Enter on a candidate), paste, undo and redo, two panes on one table,
+autosave during an edit, table-bar commands during an edit, and reference mode.
+Run `npx playwright install chromium` once, or set `CHROME_PATH` to an installed Chrome.
+
+The earlier unit tests: 55 from 0.2. The 21 new ones cover PDF coordinates and render scaling,
 variable-size page layout and zoom anchoring, PDF notebook metadata, base64 and content ids,
 backup v2 (round trip, v1 compatibility, damaged files, missing PDFs), the IndexedDB v1 → v2
 upgrade, PDF file storage independent of annotation saves, and PDF text search.

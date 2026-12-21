@@ -83,7 +83,7 @@ describe('Tab order', () => {
     expect(seen).toContain('2,0');
     expect(seen).not.toContain('3,0'); // covered by A3:A4
     expect(seen).not.toContain('0,2'); // covered by B1:C1
-    expect(seen.at(-1)).toBe('4,3');
+    expect(seen[seen.length - 1]).toBe('4,3');
     expect(seen.length).toBe(18);
     expect(tabCursor(t, { r: 4, c: 3 })).toEqual({ r: 4, c: 3 });
   });
