@@ -2,6 +2,10 @@
 import { useMemo } from 'react';
 import { COVER_COLORS } from '../model/catalog';
 import type { Notebook } from '../model/types';
+import * as F from '../model/folders';
+import type { Location } from '../model/folders';
+import { Breadcrumbs, FolderCard, FolderRow, requestMoveNotebook, requestNewFolder } from './Folders';
+import { beginLibDrag, libDragJustEnded, setLibraryView, useLibDrag } from './libDnd';
 import { activeTab } from '../model/workspace';
 import { search } from '../search/search';
 import { SearchResults } from '../search/SearchBox';
@@ -15,6 +19,7 @@ import { requestNewNotebook } from './NewNotebookDialog';
 import { NotebookCover } from './NotebookCover';
 
 const SORTS: { id: SortKey; label: string }[] = [
+  { id: 'custom', label: 'Custom order' },
   { id: 'modified', label: 'Date modified' },
   { id: 'opened', label: 'Last opened' },
   { id: 'created', label: 'Date created' },
@@ -31,6 +36,7 @@ const fmtDate = (t: number) => {
 };
 
 const sameSection = (a: LibrarySection, b: LibrarySection) => a.kind === b.kind && (a.kind !== 'collection' || a.id === (b as { id: string }).id);
+/** Sidebar highlighting: a collection stays highlighted while inside its folders. */
 
 function collectionMenu(id: string, name: string): MenuItem[] {
   return [
@@ -103,24 +109,51 @@ function cardMenu(nb: Notebook): MenuItem[] {
         },
       ],
     },
+    { label: 'Move to folder…', icon: 'folder', onSelect: () => requestMoveNotebook(nb.id) },
     { label: 'Export backup (.json)', icon: 'export', onSelect: () => A.exportNotebooks([nb.id]) },
     'separator',
     { label: 'Move to Trash', icon: 'trash', danger: true, onSelect: () => A.trashNotebook(nb.id) },
   ];
 }
 
-function NotebookCard({ nb, layout }: { nb: Notebook; layout: 'grid' | 'list' }) {
+interface CardProps {
+  nb: Notebook;
+  layout: 'grid' | 'list';
+  /** Position in the current location when drag-reordering is possible. */
+  index?: number;
+  insertBefore?: boolean;
+  insertAfter?: boolean;
+  /** Show the collection/folder path (flat views and search results). */
+  showPath?: boolean;
+}
+
+function NotebookCard({ nb, layout, index, insertBefore, insertAfter, showPath }: CardProps) {
   const collections = useApp((s) => s.collections);
+  useApp((s) => s.folders);
+  const drag = useLibDrag();
   const col = collections.find((c) => c.id === nb.collectionId);
+  const path = showPath && nb.collectionId ? A.locationName({ collectionId: nb.collectionId, folderId: nb.folderId ?? null }) : null;
   const lp = longPress((x, y) => openMenu(x, y, cardMenu(nb)));
-  const open = () => (nb.deletedAt ? A.notify('Restore this notebook to open it.', 'info') : A.openNotebook(nb.id));
+  const open = () => {
+    if (libDragJustEnded()) return;
+    if (nb.deletedAt) A.notify('Restore this notebook to open it.', 'info');
+    else A.openNotebook(nb.id);
+  };
+  const dragging = drag?.payload.kind === 'notebook' && drag.payload.id === nb.id;
   const common = {
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault();
       openMenu(e.clientX, e.clientY, cardMenu(nb));
     },
     ...lp,
+    onPointerDown: (e: React.PointerEvent) => {
+      lp.onPointerDown(e);
+      if (!nb.deletedAt) beginLibDrag(e, { kind: 'notebook', id: nb.id, label: nb.title });
+    },
+    'data-lib-nb': nb.id,
+    'data-lib-index': index,
   };
+  const dndClass = `${dragging ? ' dragging' : ''}${insertBefore ? ' insert-before' : ''}${insertAfter ? ' insert-after' : ''}`;
   const star = !nb.deletedAt && (
     <button
       className={`star-btn${nb.favorite ? ' on' : ''}`}
@@ -142,15 +175,15 @@ function NotebookCard({ nb, layout }: { nb: Notebook; layout: 'grid' | 'list' })
 
   if (layout === 'list') {
     return (
-      <tr className="nb-row" {...common}>
+      <tr className={`nb-row${dndClass}`} {...common}>
         <td>
           <button className="row-open" onClick={open} aria-label={`Open ${nb.title}`}>
             <NotebookCover cover={nb.cover} small />
             <span className="row-title">{nb.title}</span>
           </button>
         </td>
-        <td className="muted">{col?.name ?? '—'}</td>
-        <td className="muted">{nb.pages.length}</td>
+        <td className="muted">{path ?? (showPath ? '—' : 'Notebook')}</td>
+        <td className="muted">{nb.pages.length} page{nb.pages.length === 1 ? '' : 's'}</td>
         <td className="muted">{fmtDate(nb.deletedAt ?? nb.modifiedAt)}</td>
         <td className="row-actions">
           {/* The flex wrapper keeps the <td> a real table cell, so its bottom border lines up with the row. */}
@@ -168,7 +201,7 @@ function NotebookCard({ nb, layout }: { nb: Notebook; layout: 'grid' | 'list' })
   }
 
   return (
-    <li className="nb-card" {...common}>
+    <li className={`nb-card${dndClass}`} {...common}>
       <button className="nb-open" onClick={open} aria-label={`Open ${nb.title}`}>
         <NotebookCover cover={nb.cover} title={nb.title} />
       </button>
@@ -177,7 +210,7 @@ function NotebookCard({ nb, layout }: { nb: Notebook; layout: 'grid' | 'list' })
           <div className="nb-title" title={nb.title}>{nb.title}</div>
           <div className="nb-date">
             {nb.deletedAt ? `Deleted ${fmtDate(nb.deletedAt)}` : fmtDate(nb.modifiedAt)}
-            {col && <span className={`badge cover-${col.color}`}>{col.name}</span>}
+            {col && path && <span className={`badge cover-${col.color}`} title={path}>{path}</span>}
           </div>
         </div>
         {nb.deletedAt ? (
@@ -199,11 +232,17 @@ export function LibraryScreen() {
   const lib = useApp((s) => s.library);
   const tabs = useApp((s) => s.workspace.tabs.length);
   const section = lib.section;
-  const setCreating = (_: boolean) => requestNewNotebook(section.kind === 'collection' ? section.id : null);
+  const setCreating = (_: boolean) => requestNewNotebook(section.kind === 'collection' ? section.id : null, section.kind === 'collection' ? (section.folderId ?? null) : null);
+  const folders = useApp((s) => s.folders);
 
   const all = useMemo(() => Object.values(notebooks), [notebooks]);
   const live = all.filter((n) => !n.deletedAt);
   const trashed = all.filter((n) => n.deletedAt);
+
+  // The location being viewed (a collection root or a folder), if any.
+  const loc: Location | null = section.kind === 'collection' ? { collectionId: section.id, folderId: section.folderId ?? null } : null;
+  const query = lib.query.trim().toLowerCase();
+  const sort: SortKey = lib.sort === 'custom' && !loc ? 'modified' : lib.sort;
 
   const list = useMemo(() => {
     let l: Notebook[];
@@ -217,25 +256,35 @@ export function LibraryScreen() {
       case 'trash':
         l = trashed;
         break;
-      case 'collection':
-        l = live.filter((n) => n.collectionId === section.id);
+      case 'collection': {
+        // While searching, look through this location and everything inside it.
+        const inside = query && loc?.folderId ? F.subtreeIds(folders, loc.folderId) : null;
+        l = query
+          ? live.filter((n) => n.collectionId === section.id && (!inside || (n.folderId && inside.has(n.folderId))))
+          : F.notebooksAt(live, loc!);
         break;
+      }
       default:
         l = live;
     }
-    const q = lib.query.trim().toLowerCase();
-    if (q) l = l.filter((n) => n.title.toLowerCase().includes(q));
-    if (section.kind !== 'recent') {
-      const by: Record<SortKey, (a: Notebook, b: Notebook) => number> = {
-        modified: (a, b) => b.modifiedAt - a.modifiedAt,
-        created: (a, b) => b.createdAt - a.createdAt,
-        opened: (a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0),
-        title: (a, b) => a.title.localeCompare(b.title),
-      };
-      l = [...l].sort(section.kind === 'trash' ? (a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0) : by[lib.sort]);
-    }
+    if (query) l = l.filter((n) => n.title.toLowerCase().includes(query));
+    if (section.kind === 'trash') l = [...l].sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0));
+    else if (section.kind !== 'recent') l = F.sortNotebooks(l, sort);
     return l;
-  }, [section, live, trashed, lib.query, lib.sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [section, live, trashed, query, sort, folders]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const folderList = useMemo(() => {
+    if (!loc) return [];
+    if (!query) return F.childFolders(folders, loc);
+    const inside = loc.folderId ? F.subtreeIds(folders, loc.folderId) : null;
+    return folders.filter((f) => f.collectionId === loc.collectionId && f.id !== loc.folderId && (!inside || inside.has(f.id)) && f.name.toLowerCase().includes(query));
+  }, [loc?.collectionId, loc?.folderId, folders, query]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Reordering by drag is possible when showing one location without a search.
+  const canReorder = !!loc && !query;
+  setLibraryView({ loc: canReorder ? loc : null, ids: list.map((n) => n.id), layout: lib.layout });
+  const drag = useLibDrag();
+  const insertAt = drag?.target?.kind === 'reorder' ? drag.target.index : null;
 
   const pdfText = useApp((s) => s.pdfText);
   const contentHits = useMemo(
@@ -248,7 +297,9 @@ export function LibraryScreen() {
       : section.kind === 'favorites' ? 'Favourites'
         : section.kind === 'recent' ? 'Recent'
           : section.kind === 'trash' ? 'Trash'
-            : collections.find((c) => c.id === section.id)?.name ?? 'Collection';
+            : section.folderId
+              ? (folders.find((f) => f.id === section.folderId)?.name ?? 'Folder')
+              : (collections.find((c) => c.id === section.id)?.name ?? 'Collection');
 
   const navItem = (s: LibrarySection, icon: IconName, label: string, count: number, extra?: Partial<React.HTMLAttributes<HTMLButtonElement>>) => (
     <button className={`nav-item${sameSection(section, s) ? ' active' : ''}`} aria-current={sameSection(section, s) ? 'page' : undefined} onClick={() => A.setLibrary({ section: s })} {...extra}>
@@ -263,7 +314,7 @@ export function LibraryScreen() {
       : section.kind === 'favorites' ? 'Star a notebook to keep it here.'
         : section.kind === 'recent' ? 'Notebooks you open will appear here.'
           : section.kind === 'trash' ? 'Trash is empty. Deleted notebooks stay here until you remove them permanently.'
-            : section.kind === 'collection' ? 'This collection is empty. Create a notebook here, or use “Move to collection” on any notebook.'
+            : section.kind === 'collection' ? (section.folderId ? 'This folder is empty. Drag notebooks here, or create a notebook or folder inside it.' : 'This collection is empty. Create a notebook or folder here, or drag notebooks onto it.')
               : 'No notebooks yet. Create your first one.';
 
   return (
@@ -304,7 +355,11 @@ export function LibraryScreen() {
           </div>
           {collections.length === 0 && <div className="nav-empty">No collections yet.</div>}
           {collections.map((c) => (
-            <div key={c.id} className="nav-collection">
+            <div
+              key={c.id}
+              className={`nav-collection${drag?.target?.kind === 'into' && drag.target.key === `loc:${c.id}:` ? (drag.target.valid ? ' drop-over' : ' drop-invalid') : ''}`}
+              data-lib-loc={`${c.id}:`}
+            >
               {navItem({ kind: 'collection', id: c.id }, 'folder', c.name, live.filter((n) => n.collectionId === c.id).length, {
                 onContextMenu: (e) => {
                   e.preventDefault();
@@ -328,7 +383,7 @@ export function LibraryScreen() {
       <main className="library-main">
         <header className="library-header">
           <h1>
-            {title} <span className="count">{list.length}</span>
+            {title} <span className="count">{list.length + folderList.length}</span>
           </h1>
           <div className="library-tools">
             <div className="searchbox">
@@ -346,9 +401,14 @@ export function LibraryScreen() {
                 <Icon name="trash" /> Empty Trash
               </button>
             ) : (
-              <button className="btn primary" onClick={() => setCreating(true)}>
-                <Icon name="plus" /> New notebook
-              </button>
+              <>
+                <button className="btn primary" onClick={() => setCreating(true)}>
+                  <Icon name="plus" /> New notebook
+                </button>
+                <button className="btn" onClick={() => requestNewFolder(loc)} title={loc ? 'New folder here' : 'New folder (choose where)'}>
+                  <Icon name="folderPlus" /> New folder
+                </button>
+              </>
             )}
             <button
               className="btn"
@@ -358,7 +418,7 @@ export function LibraryScreen() {
                   {
                     label: 'Import PDF…',
                     icon: 'file',
-                    onSelect: () => A.choosePdfFile(section.kind === 'collection' ? section.id : null),
+                    onSelect: () => A.choosePdfFile(loc?.collectionId ?? null, loc?.folderId ?? null),
                   },
                   { label: 'Restore notebook backup (.json)…', icon: 'restore', onSelect: A.chooseImportFile },
                 ])
@@ -380,8 +440,8 @@ export function LibraryScreen() {
             <label className="sort">
               <Icon name="sort" />
               <span className="sr-only">Sort by</span>
-              <select value={lib.sort} onChange={(e) => A.setLibrary({ sort: e.target.value as SortKey })} disabled={section.kind === 'recent' || section.kind === 'trash'}>
-                {SORTS.map((s) => (
+              <select value={sort} onChange={(e) => A.setLibrary({ sort: e.target.value as SortKey })} disabled={section.kind === 'recent' || section.kind === 'trash'}>
+                {SORTS.filter((s) => s.id !== 'custom' || loc).map((s) => (
                   <option key={s.id} value={s.id}>{s.label}</option>
                 ))}
               </select>
@@ -390,9 +450,11 @@ export function LibraryScreen() {
         </header>
 
         <div className="library-content">
-          {list.length === 0 ? (
+          {loc && <Breadcrumbs collectionId={loc.collectionId} folderId={loc.folderId} />}
+          {query && loc && <p className="muted small search-scope">Showing matches in {A.locationName(loc)} and the folders inside it.</p>}
+          {list.length === 0 && folderList.length === 0 ? (
             <div className="empty-state">
-              <Icon name={section.kind === 'trash' ? 'trash' : 'notebook'} size={32} />
+              <Icon name={section.kind === 'trash' ? 'trash' : loc ? 'folder' : 'notebook'} size={32} />
               <p>{emptyText}</p>
               {section.kind !== 'trash' && !lib.query && (
                 <button className="btn primary" onClick={() => setCreating(true)}>
@@ -402,8 +464,11 @@ export function LibraryScreen() {
             </div>
           ) : lib.layout === 'grid' ? (
             <ul className="gallery">
-              {list.map((nb) => (
-                <NotebookCard key={nb.id} nb={nb} layout="grid" />
+              {folderList.map((f) => (
+                <FolderCard key={f.id} f={f} />
+              ))}
+              {list.map((nb, i) => (
+                <NotebookCard key={nb.id} nb={nb} layout="grid" index={canReorder ? i : undefined} insertBefore={insertAt === i} insertAfter={insertAt === list.length && i === list.length - 1} showPath={!!query || !loc} />
               ))}
             </ul>
           ) : (
@@ -411,15 +476,18 @@ export function LibraryScreen() {
               <thead>
                 <tr>
                   <th>Title</th>
-                  <th>Collection</th>
-                  <th>Pages</th>
+                  <th>{loc && !query ? 'Type' : 'Location'}</th>
+                  <th>Contents</th>
                   <th>{section.kind === 'trash' ? 'Deleted' : 'Modified'}</th>
                   <th />
                 </tr>
               </thead>
               <tbody>
-                {list.map((nb) => (
-                  <NotebookCard key={nb.id} nb={nb} layout="list" />
+                {folderList.map((f) => (
+                  <FolderRow key={f.id} f={f} />
+                ))}
+                {list.map((nb, i) => (
+                  <NotebookCard key={nb.id} nb={nb} layout="list" index={canReorder ? i : undefined} insertBefore={insertAt === i} insertAfter={insertAt === list.length && i === list.length - 1} showPath={!!query || !loc} />
                 ))}
               </tbody>
             </table>

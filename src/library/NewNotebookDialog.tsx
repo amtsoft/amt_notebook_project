@@ -8,7 +8,7 @@ import { useApp } from '../state/store';
 import { Dialog } from '../ui/dialogs';
 import { NotebookCover } from './NotebookCover';
 
-export function NewNotebookDialog({ onClose, defaultCollection = null, openAfter = true }: { onClose: () => void; defaultCollection?: string | null; openAfter?: boolean }) {
+export function NewNotebookDialog({ onClose, defaultCollection = null, defaultFolder = null, openAfter = true }: { onClose: () => void; defaultCollection?: string | null; defaultFolder?: string | null; openAfter?: boolean }) {
   const collections = useApp((s) => s.collections);
   const [title, setTitle] = useState('');
   const [color, setColor] = useState<CoverColor>('lavender');
@@ -19,7 +19,9 @@ export function NewNotebookDialog({ onClose, defaultCollection = null, openAfter
   const [presetId, setPresetId] = useState('general');
 
   const create = () => {
-    const nb = A.createNotebook({ title, color, motif, collectionId, pageSizeId, template, presetId });
+    // Created inside the folder being viewed, unless the user picked another collection.
+    const folderId = collectionId === defaultCollection ? defaultFolder : null;
+    const nb = A.createNotebook({ title, color, motif, collectionId, pageSizeId, template, presetId, folderId });
     onClose();
     A.notify(`Created “${nb.title}”`);
     if (openAfter) A.openNotebook(nb.id, { newTab: true });
@@ -92,6 +94,9 @@ export function NewNotebookDialog({ onClose, defaultCollection = null, openAfter
               </select>
             </label>
           </div>
+          {collectionId === defaultCollection && defaultFolder && (
+            <p className="muted small">Will be created in {A.locationName({ collectionId: defaultCollection!, folderId: defaultFolder })}.</p>
+          )}
           <fieldset className="field">
             <legend>Paper</legend>
             <div className="paper-row" role="radiogroup" aria-label="Paper template">
@@ -115,5 +120,5 @@ export function NewNotebookDialog({ onClose, defaultCollection = null, openAfter
 }
 
 /** Ask the app shell to show the New notebook dialog (works from any screen). */
-export const requestNewNotebook = (collectionId: string | null = null) =>
-  window.dispatchEvent(new CustomEvent('notebook:new', { detail: { collectionId } }));
+export const requestNewNotebook = (collectionId: string | null = null, folderId: string | null = null) =>
+  window.dispatchEvent(new CustomEvent('notebook:new', { detail: { collectionId, folderId } }));

@@ -533,3 +533,49 @@ kbd {
 .align-group .btn.icon { min-width: 26px; width: 26px; padding: 0; }
 .align-group .btn.mixed { background: repeating-linear-gradient(135deg, var(--accent-lavender) 0 3px, transparent 3px 6px); border-color: var(--line); }
 .mixed-note { font-size: 11px; color: var(--text-2); padding: 0 4px; }
+
+/* ================================================================ library folders (0.3) */
+.breadcrumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; margin: -8px 0 16px; font-size: 13px; }
+.breadcrumbs .btn.icon { width: 26px; min-height: 26px; margin-right: 4px; }
+.crumb-root { color: var(--text-3); }
+.crumb-sep { color: var(--text-3); padding: 0 4px; }
+.crumb { border: 1px solid transparent; background: none; padding: 2px 6px; cursor: pointer; border-radius: var(--radius); color: var(--text-2); }
+.crumb:hover { background: var(--surface-hover); border-color: var(--line-soft); }
+.crumb.current { color: var(--text); font-weight: 600; }
+.search-scope { margin: -8px 0 14px; }
+
+.folder-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; border-radius: var(--radius); }
+.folder-open { padding: 0; border: 0; background: none; cursor: pointer; display: block; }
+.folder-shape { position: relative; display: block; width: 100%; aspect-ratio: 0.77; }
+.folder-tab {
+  position: absolute; left: 4%; top: 14%; width: 42%; height: 9%; background: var(--cs);
+  border: 1px solid var(--line-strong); border-bottom: 0; border-radius: 4px 6px 0 0;
+}
+.folder-body {
+  position: absolute; left: 0; right: 0; top: 22%; bottom: 8%; display: grid; place-items: center;
+  background: var(--c); border: 1px solid var(--line-strong); border-radius: 2px 4px 4px 4px; color: var(--cover-ink);
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.75), inset 0 10px 0 rgba(255, 255, 255, 0.35), 3px 3px 0 -1px #fff, 3px 3px 0 0 var(--line-soft);
+}
+.folder-open:hover .folder-shape { transform: translateY(-2px); }
+.folder-card.drop-over .folder-body, .folder-row.drop-over td { background: var(--accent-mint); }
+.folder-card.drop-over .folder-body { outline: 3px solid var(--accent-mint-strong); outline-offset: 2px; }
+.folder-card.drop-invalid .folder-body { outline: 3px dashed var(--danger); outline-offset: 2px; }
+.folder-row.drop-invalid td { background: var(--danger-fill); }
+.row-folder-icon { width: 26px; display: grid; place-items: center; color: var(--text-2); }
+.nb-card.dragging, .nb-row.dragging, .folder-card.dragging, .folder-row.dragging { opacity: 0.4; }
+.nb-card { position: relative; }
+.nb-card.insert-before::before, .nb-card.insert-after::after {
+  content: ""; position: absolute; top: 0; bottom: 40px; width: 4px; background: var(--focus); border-radius: 2px;
+}
+.nb-card.insert-before::before { left: -14px; }
+.nb-card.insert-after::after { right: -14px; }
+.nb-row.insert-before td { box-shadow: inset 0 3px 0 var(--focus); }
+.nb-row.insert-after td { box-shadow: inset 0 -3px 0 var(--focus); }
+.crumb.drop-over, .nav-collection.drop-over .nav-item { background: var(--accent-mint); border-color: var(--accent-mint-strong); }
+.crumb.drop-invalid, .nav-collection.drop-invalid .nav-item { background: var(--danger-fill); border-color: var(--danger); }
+
+.picker { max-height: 300px; overflow: auto; border: 1px solid var(--line); box-shadow: var(--bevel-sunken); background: var(--surface); padding: 4px 0; }
+.picker-row { display: flex; align-items: center; gap: 6px; padding: 4px 8px; cursor: pointer; }
+.picker-row:hover { background: var(--surface-hover); }
+.picker-row.disabled { opacity: 0.45; cursor: not-allowed; }
+.picker-row input { margin: 0; }

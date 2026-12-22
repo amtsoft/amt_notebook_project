@@ -7,14 +7,16 @@
  *   "exportedAt": "<ISO date>",
  *   "notebooks": Notebook[],
  *   "collections": Collection[],
- *   "pdfs": BackupPdf[]          // v2; original PDF files, base64-encoded
+ *   "pdfs": BackupPdf[],         // v2; original PDF files, base64-encoded
+ *   "folders": Folder[]          // optional (0.3); notebooks refer to them by folderId
  * }
  *
  * Version 1 backups (no "pdfs") are still accepted.
  */
 import { newId } from './ids';
 import { validateTable } from './table';
-import type { Collection, Notebook, Page, PdfFileRecord } from './types';
+import type { Collection, Folder, Notebook, Page, PdfFileRecord } from './types';
+import { folderPath, sanitizeFolders, sanitizeNotebookFolder } from './folders';
 import { arrayBufferToBase64, base64ToArrayBuffer, looksLikePdf } from './bytes';
 
 export const BACKUP_FORMAT = 'amt-notebook-backup';
@@ -37,6 +39,8 @@ export interface Backup {
   notebooks: Notebook[];
   collections: Collection[];
   pdfs: BackupPdf[];
+  /** Optional (added in 0.3 without a version change; older readers ignore it). */
+  folders: Folder[];
 }
 
 /** PDF ids referenced by page backgrounds in these notebooks. */
@@ -49,8 +53,11 @@ export function referencedPdfIds(notebooks: Notebook[]): Set<string> {
   return ids;
 }
 
-export function createBackup(notebooks: Notebook[], collections: Collection[], pdfs: PdfFileRecord[] = []): Backup {
+export function createBackup(notebooks: Notebook[], collections: Collection[], pdfs: PdfFileRecord[] = [], folders: Folder[] = []): Backup {
   const used = new Set(notebooks.map((n) => n.collectionId).filter(Boolean));
+  // The notebooks' folders plus their ancestors, so a restore rebuilds the same path.
+  const neededFolders = new Map<string, Folder>();
+  for (const n of notebooks) for (const f of folderPath(folders, n.folderId ?? null)) neededFolders.set(f.id, f);
   const needed = referencedPdfIds(notebooks);
   return {
     format: BACKUP_FORMAT,
@@ -61,6 +68,7 @@ export function createBackup(notebooks: Notebook[], collections: Collection[], p
     pdfs: pdfs
       .filter((p) => needed.has(p.id))
       .map((p) => ({ id: p.id, name: p.name, size: p.size, pageCount: p.pageCount, createdAt: p.createdAt, data: arrayBufferToBase64(p.data) })),
+    folders: notebooks.length === 1 ? [...neededFolders.values()] : folders,
   };
 }
 
@@ -136,7 +144,10 @@ export function parseBackup(text: string): Backup {
       data: p.data,
     };
   });
-  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: String(data.exportedAt ?? ''), notebooks, collections, pdfs };
+  const folders = (Array.isArray(data.folders) ? data.folders : []).filter(
+    (f): f is Folder => isObj(f) && typeof f.id === 'string' && typeof f.name === 'string' && typeof f.collectionId === 'string',
+  );
+  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: String(data.exportedAt ?? ''), notebooks, collections, pdfs, folders };
 }
 
 /** Decode the PDFs of a parsed backup, checking each is really a PDF. */
@@ -167,7 +178,8 @@ export function prepareImport(
   backup: Backup,
   existingNotebookIds: Set<string>,
   existingCollections: Collection[],
-): { notebooks: Notebook[]; collections: Collection[] } {
+  existingFolders: Folder[] = [],
+): { notebooks: Notebook[]; collections: Collection[]; folders: Folder[] } {
   const collectionMap = new Map<string, string>();
   const newCollections: Collection[] = [];
   for (const c of backup.collections) {
@@ -178,9 +190,17 @@ export function prepareImport(
       collectionMap.set(c.id, c.id);
     }
   }
+  // Folders: reuse ones that already exist (same id), add the rest, remapped to the target collections.
+  const existingIds = new Set(existingFolders.map((f) => f.id));
+  const incoming = backup.folders
+    .filter((f) => collectionMap.has(f.collectionId))
+    .map((f) => ({ ...f, collectionId: collectionMap.get(f.collectionId)! }));
+  const allCollectionIds = new Set([...existingCollections.map((c) => c.id), ...newCollections.map((c) => c.id)]);
+  const merged = sanitizeFolders([...existingFolders, ...incoming.filter((f) => !existingIds.has(f.id))], allCollectionIds);
+  const newFolders = merged.filter((f) => !existingIds.has(f.id));
   const notebooks = backup.notebooks.map((n) => {
     const copy = existingNotebookIds.has(n.id);
-    return {
+    const nb: Notebook = {
       ...n,
       id: copy ? newId('nb') : n.id,
       title: copy ? `${n.title} (imported)` : n.title,
@@ -190,6 +210,7 @@ export function prepareImport(
       lastOpenedAt: n.lastOpenedAt ?? null,
       pages: copy ? n.pages.map((p) => ({ ...p, id: newId('pg') })) : n.pages,
     };
+    return sanitizeNotebookFolder(nb, merged);
   });
-  return { notebooks, collections: newCollections };
+  return { notebooks, collections: newCollections, folders: newFolders };
 }

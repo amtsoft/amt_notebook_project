@@ -162,6 +162,10 @@ export interface Notebook {
   deletedAt: Timestamp | null;
   /** Preset used to create the notebook, for future discipline presets. */
   presetId?: string;
+  /** Folder inside the notebook's collection (0.3). Absent/null = the collection's root. */
+  folderId?: Id | null;
+  /** Position for the "Custom order" sort within its location (0.3). */
+  sortIndex?: number;
   /** Set for notebooks created by importing a PDF. */
   source?: { kind: 'pdf'; pdfId: Id; fileName: string; pageCount: number };
 }
@@ -176,6 +180,19 @@ export interface PdfFileRecord {
   size: number;
   pageCount: number;
   data: ArrayBuffer;
+  createdAt: Timestamp;
+}
+
+/**
+ * A folder inside a collection (0.3). Folders nest through parentId; a
+ * folder's whole subtree always belongs to the same collection.
+ */
+export interface Folder {
+  id: Id;
+  name: string;
+  collectionId: Id;
+  /** Parent folder, or null for the collection's root. */
+  parentId: Id | null;
   createdAt: Timestamp;
 }
 

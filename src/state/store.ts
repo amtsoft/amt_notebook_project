@@ -4,7 +4,7 @@
  * only re-renders the components that read that page.
  */
 import { useSyncExternalStore } from 'react';
-import type { Collection, Notebook, Workspace } from '../model/types';
+import type { Collection, Folder, Notebook, Workspace } from '../model/types';
 import { emptyWorkspace } from '../model/workspace';
 
 export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser';
@@ -27,9 +27,9 @@ export type LibrarySection =
   | { kind: 'favorites' }
   | { kind: 'recent' }
   | { kind: 'trash' }
-  | { kind: 'collection'; id: string };
+  | { kind: 'collection'; id: string; /** Folder being viewed inside the collection (0.3). */ folderId?: string | null };
 
-export type SortKey = 'modified' | 'created' | 'title' | 'opened';
+export type SortKey = 'custom' | 'modified' | 'created' | 'title' | 'opened';
 
 export interface NavRequest {
   pageId: string;
@@ -48,6 +48,8 @@ export interface AppState {
   screen: 'library' | 'editor';
   notebooks: Record<string, Notebook>;
   collections: Collection[];
+  /** Library folders inside collections (0.3), persisted in meta 'folders'. */
+  folders: Folder[];
   workspace: Workspace;
   tools: ToolSettings;
   save: { state: SaveState; message?: string; lastSavedAt?: number };
@@ -78,6 +80,7 @@ const initial: AppState = {
   screen: 'editor',
   notebooks: {},
   collections: [],
+  folders: [],
   workspace: emptyWorkspace(),
   tools: defaultTools,
   save: { state: 'loading' },

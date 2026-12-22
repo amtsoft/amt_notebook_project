@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { EditorScreen } from '../editor/EditorScreen';
 import { LibraryScreen } from '../library/LibraryScreen';
 import { NewNotebookDialog } from '../library/NewNotebookDialog';
+import { FolderDialogs, LibDragLayer } from '../library/Folders';
 import { installUnloadFlush } from '../persistence/autosave';
 import * as A from '../state/actions';
 import { setState, useApp } from '../state/store';
@@ -44,12 +45,12 @@ function StorageBanner() {
 export function App() {
   const ready = useApp((s) => s.ready);
   const screen = useApp((s) => s.screen);
-  const [newNb, setNewNb] = useState<{ collectionId: string | null } | null>(null);
+  const [newNb, setNewNb] = useState<{ collectionId: string | null; folderId: string | null } | null>(null);
 
   useEffect(() => {
     void A.initApp();
     installUnloadFlush();
-    const on = (e: Event) => setNewNb({ collectionId: (e as CustomEvent).detail?.collectionId ?? null });
+    const on = (e: Event) => setNewNb({ collectionId: (e as CustomEvent).detail?.collectionId ?? null, folderId: (e as CustomEvent).detail?.folderId ?? null });
     window.addEventListener('notebook:new', on);
     return () => window.removeEventListener('notebook:new', on);
   }, []);
@@ -67,7 +68,9 @@ export function App() {
     <div className="app">
       <StorageBanner />
       {screen === 'library' ? <LibraryScreen /> : <EditorScreen />}
-      {newNb && <NewNotebookDialog onClose={() => setNewNb(null)} defaultCollection={newNb.collectionId} />}
+      {newNb && <NewNotebookDialog onClose={() => setNewNb(null)} defaultCollection={newNb.collectionId} defaultFolder={newNb.folderId} />}
+      <FolderDialogs />
+      <LibDragLayer />
       <MenuHost />
       <DialogHost />
       <DragLayer />

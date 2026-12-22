@@ -13,6 +13,7 @@ let db: NotebookDb | null = null;
 const dirtyNotebooks = new Set<string>();
 const deletedNotebooks = new Set<string>();
 let collectionsDirty = false;
+let foldersDirty = false;
 let workspaceDirty = false;
 let toolsDirty = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -45,6 +46,10 @@ export function markCollectionsDirty() {
   collectionsDirty = true;
   schedule(true);
 }
+export function markFoldersDirty() {
+  foldersDirty = true;
+  schedule(true);
+}
 export function markWorkspaceDirty() {
   workspaceDirty = true;
   schedule(false);
@@ -58,7 +63,7 @@ export async function flush(): Promise<void> {
   if (!db) return;
   if (saving) {
     await saving;
-    if (!dirtyNotebooks.size && !deletedNotebooks.size && !collectionsDirty && !workspaceDirty && !toolsDirty) return;
+    if (!dirtyNotebooks.size && !deletedNotebooks.size && !collectionsDirty && !foldersDirty && !workspaceDirty && !toolsDirty) return;
   }
   if (timer) {
     clearTimeout(timer);
@@ -68,12 +73,13 @@ export async function flush(): Promise<void> {
   const nbIds = [...dirtyNotebooks];
   const delIds = [...deletedNotebooks];
   const cols = collectionsDirty;
+  const flds = foldersDirty;
   const ws = workspaceDirty;
   const tools = toolsDirty;
   dirtyNotebooks.clear();
   deletedNotebooks.clear();
-  collectionsDirty = workspaceDirty = toolsDirty = false;
-  const contentWrite = nbIds.length > 0 || delIds.length > 0 || cols;
+  collectionsDirty = foldersDirty = workspaceDirty = toolsDirty = false;
+  const contentWrite = nbIds.length > 0 || delIds.length > 0 || cols || flds;
   if (!contentWrite && !ws && !tools) return;
   if (contentWrite) setState({ save: { ...s.save, state: 'saving' } });
 
@@ -85,6 +91,7 @@ export async function flush(): Promise<void> {
         await database.saveNotebooks(nbs, delIds);
       }
       if (cols) await database.saveCollections(s.collections);
+      if (flds) await database.saveMeta('folders', s.folders);
       if (ws) await database.saveMeta('workspace', s.workspace);
       if (tools) await database.saveMeta('tools', { tools: s.tools, library: { layout: s.library.layout, sort: s.library.sort } });
       if (contentWrite || getState().save.state === 'error') setState({ save: { state: 'saved', lastSavedAt: Date.now() } });
@@ -93,6 +100,7 @@ export async function flush(): Promise<void> {
       nbIds.forEach((id) => dirtyNotebooks.add(id));
       delIds.forEach((id) => deletedNotebooks.add(id));
       collectionsDirty ||= cols;
+      foldersDirty ||= flds;
       workspaceDirty ||= ws;
       toolsDirty ||= tools;
       const message = (e as Error)?.name === 'QuotaExceededError'
