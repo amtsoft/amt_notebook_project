@@ -12,6 +12,10 @@ import * as A from '../state/actions';
 import type { Tool } from '../state/store';
 import { TableView, type TableSelection } from '../table/TableView';
 import { Paper } from './Paper';
+import { GuideLayer, useGuideSink } from './GuideLayer';
+import { GuideContext } from './objectDrag';
+import { pageAlignMenu } from './objectAlign';
+import { openMenuAt } from '../ui/menu';
 import { PdfPageView } from '../pdf/PdfPageView';
 import { useApp } from '../state/store';
 import { TextBoxView } from './TextBoxView';
@@ -44,6 +48,9 @@ export const PageSurface = memo(function PageSurface(p: Props) {
   const editable = !locked && tool === 'select';
   const pageId = page.id;
   const label = useApp((s) => s.notebooks[notebookId]?.title ?? 'PDF');
+  const showGrid = useApp((s) => s.tools.showGrid);
+  const gridSize = useApp((s) => s.tools.gridSize);
+  const [guides, guideSink] = useGuideSink();
 
   const commitObject = useCallback(
     (o: PageObject, label: string) => A.editPage(notebookId, pageId, (pg) => replaceObject(pg, o), label),
@@ -71,6 +78,11 @@ export const PageSurface = memo(function PageSurface(p: Props) {
         {page.background?.kind === 'pdf' && (
           <PdfPageView pdfId={page.background.pdfId} pageIndex={page.background.pageIndex} width={width} height={height} zoom={zoom} label={label} />
         )}
+        {showGrid && editable && (
+          // Snap-grid overlay: display only, never saved or drawn into the page.
+          <div className="snap-grid" aria-hidden="true" style={{ backgroundSize: `${gridSize}px ${gridSize}px` }} />
+        )}
+        <GuideContext.Provider value={guideSink}>
         {page.objects.map((o) =>
           o.type === 'table' ? (
             <TableView
@@ -93,6 +105,7 @@ export const PageSurface = memo(function PageSurface(p: Props) {
               selected={selection?.kind === 'text' && selection.id === o.id}
               onSelect={(on) => setSel(on ? { kind: 'text', id: o.id } : null)}
               onCommit={commitObject}
+              onPositionMenu={(el) => openMenuAt(el, pageAlignMenu(notebookId, pageId, o.id))}
               onDelete={() => {
                 A.editPage(notebookId, pageId, (pg) => removeObject(pg, o.id), 'Delete text');
                 setSel(null);
@@ -100,6 +113,8 @@ export const PageSurface = memo(function PageSurface(p: Props) {
             />
           ),
         )}
+        </GuideContext.Provider>
+        <GuideLayer guides={guides} zoom={zoom} />
       </div>
       <InkLayer
         strokes={page.strokes}

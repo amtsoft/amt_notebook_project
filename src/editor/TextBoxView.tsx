@@ -1,5 +1,8 @@
 /** Typed note block placed on a page. */
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { GuideContext, startObjectDrag } from './objectDrag';
+
+const MIN_TEXT_WIDTH = 80;
 import type { TextObject } from '../model/types';
 import { Icon } from '../ui/Icon';
 
@@ -11,12 +14,16 @@ interface Props {
   onSelect: (selected: boolean) => void;
   onCommit: (o: TextObject, label: string) => void;
   onDelete: () => void;
+  /** Opens the position-on-page menu at the given button. */
+  onPositionMenu?: (anchor: Element) => void;
 }
 
-export const TextBoxView = memo(function TextBoxView({ obj, zoom, editable, selected, onSelect, onCommit, onDelete }: Props) {
+export const TextBoxView = memo(function TextBoxView({ obj, zoom, editable, selected, onSelect, onCommit, onDelete, onPositionMenu }: Props) {
   const [text, setText] = useState(obj.text);
   const [preview, setPreview] = useState<Partial<TextObject> | null>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const guides = useContext(GuideContext);
   useEffect(() => setText(obj.text), [obj.text]);
 
   useLayoutEffect(() => {
@@ -33,29 +40,34 @@ export const TextBoxView = memo(function TextBoxView({ obj, zoom, editable, sele
   const o = preview ? { ...obj, ...preview } : obj;
 
   const drag = (e: React.PointerEvent, mode: 'move' | 'width') => {
-    e.preventDefault();
-    e.stopPropagation();
-    const sx = e.clientX, sy = e.clientY;
-    let last: Partial<TextObject> | null = null;
-    const move = (ev: PointerEvent) => {
-      const dx = (ev.clientX - sx) / zoom, dy = (ev.clientY - sy) / zoom;
-      last = mode === 'move' ? { x: Math.round(obj.x + dx), y: Math.round(obj.y + dy) } : { width: Math.max(80, Math.round(obj.width + dx)) };
-      setPreview(last);
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
-      setPreview(null);
-      if (last) onCommit({ ...obj, ...last }, mode === 'move' ? 'Move text' : 'Resize text');
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
+    const el = rootRef.current;
+    if (!el) return;
+    startObjectDrag({
+      e,
+      objectEl: el,
+      x: obj.x,
+      y: obj.y,
+      zoom,
+      mode: mode === 'move' ? 'move' : 'resize-right',
+      guides,
+      onPreview: (r) => setPreview(mode === 'move' ? { x: r.x, y: r.y } : { width: Math.max(MIN_TEXT_WIDTH, Math.round(r.w * 100) / 100) }),
+      onEnd: (r) => {
+        setPreview(null);
+        if (!r) return;
+        if (mode === 'move') {
+          if (r.x !== obj.x || r.y !== obj.y) onCommit({ ...obj, x: Math.round(r.x * 100) / 100, y: Math.round(r.y * 100) / 100 }, 'Move text');
+        } else {
+          const width = Math.max(MIN_TEXT_WIDTH, Math.round(r.w * 100) / 100);
+          if (width !== obj.width) onCommit({ ...obj, width }, 'Resize text');
+        }
+      },
+    });
   };
 
   return (
     <div
+      ref={rootRef}
+      data-object-id={obj.id}
       className={`text-obj${selected && editable ? ' selected' : ''}`}
       style={{ left: o.x, top: o.y, width: o.width, fontSize: o.fontSize }}
     >
@@ -66,6 +78,11 @@ export const TextBoxView = memo(function TextBoxView({ obj, zoom, editable, sele
           </button>
           <button className="obj-handle" aria-label="Smaller text" title="Smaller text" onClick={() => onCommit({ ...obj, fontSize: Math.max(10, obj.fontSize - 2) }, 'Text size')}>A−</button>
           <button className="obj-handle" aria-label="Larger text" title="Larger text" onClick={() => onCommit({ ...obj, fontSize: Math.min(48, obj.fontSize + 2) }, 'Text size')}>A+</button>
+          {onPositionMenu && (
+            <button className="obj-handle" aria-label="Position text box on page" title="Position on page" onClick={(e) => onPositionMenu(e.currentTarget)}>
+              <Icon name="alignMiddle" size={12} />
+            </button>
+          )}
           <button className="obj-handle danger" aria-label="Delete text box" title="Delete text box" onClick={onDelete}>
             <Icon name="trash" size={12} />
           </button>

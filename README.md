@@ -41,7 +41,21 @@ Everything in them can be edited or deleted.
 * Sections: Documents, Favourites, Recent, user collections, Trash.
 * Create, rename and delete collections. Deleting a collection keeps its notebooks.
 * Pastel notebook covers with spines, page edges and original motifs.
-* Grid and list views. Sort by modified, last opened, created or title.
+* Grid and list views. Sort by modified, last opened, created, title or **Custom order**.
+* **Folders (0.3):** nested folders inside collections. **New folder** creates one in the current
+  location (outside a collection it asks where). Folders appear before notebooks, show their
+  contents count, and open on click. Breadcrumbs (Collections / University / Week 1) and an
+  **Up** button navigate back. Each folder's ⋯ menu has Open, Rename, Move and Delete. Deleting a
+  folder never deletes notebooks: its notebooks and subfolders move to the parent. A folder can't
+  be moved into itself or one of its own subfolders.
+* **Drag and drop (0.3, mouse):** drag a notebook onto a folder, a breadcrumb or a sidebar
+  collection to move it there; drop it between notebooks to reorder. Reordering while an
+  automatic sort is active switches the location to Custom order (and says so). Folders can be
+  dragged into other folders. Esc cancels a drag; invalid targets are marked and refused. On touch
+  and pen, use **⋯ → Move to folder…** (and the folder menu's **Move folder…**) instead.
+* Custom order is kept per location (each collection or folder) and survives reloads.
+* Notebooks and PDFs created or imported while a folder is open go into that folder.
+* When searching inside a collection or folder, results include everything below it.
 * Title search, plus matches inside notebooks (page titles, table cells, typed text).
 * For each notebook: open, open in a new tab, open beside the current tab (split), rename,
   favourite, change the cover colour, move to a collection, export, and move to Trash.
@@ -84,8 +98,15 @@ Everything in them can be edited or deleted.
 * Tabs, splits, pane sizes, pages, scroll positions and zoom are all restored after a refresh.
 
 ### Handwriting
-* Pen, highlighter, stroke eraser, and a select/navigate mode.
-* Six pen colours and five highlighter colours. Several thicknesses and eraser sizes.
+* Pen, highlighter, eraser, and a select/navigate mode.
+* Six pen colours and five highlighter colours. Several thicknesses and four eraser sizes.
+* **Eraser modes (0.3).** *Stroke* (default) erases only the ink under the eraser, like a real
+  eraser: a stroke you cut through is split into the remaining pieces, cleanly at the eraser's
+  edge, and tiny leftover fragments are removed. *Object* removes every stroke the eraser touches.
+  The mode and size are remembered. The cursor circle shows the true eraser size at every zoom.
+  Each eraser gesture is one undo step; a cancelled gesture (e.g. the system takes over the touch)
+  erases nothing. Erasers only ever affect pen and highlighter ink: never tables, text boxes,
+  PDF pages or the paper.
 * Works with mouse, touch and stylus through Pointer Events. Coalesced events are used where
   supported. Stylus pressure varies the pen width; mouse and touch draw at a constant width.
 * While a drawing tool is active, drawing gestures on a page do not scroll it. In select mode,
@@ -95,6 +116,21 @@ Everything in them can be edited or deleted.
   buttons.
 * Ink is stored as vector strokes in page coordinates, separate from tables. It stays where it is
   when a table is moved, resized, merged or deleted.
+
+### Moving objects: snapping and alignment (0.3)
+* **Smart guides** (on by default): while dragging a table or text box, it snaps to the page's
+  horizontal and vertical centre, the page edges, and other objects' edges and centres. A thin
+  pink line shows each guide in use. The snap distance is 6 screen pixels at every zoom, and an
+  engaged guide holds until you move a little further away, so it doesn't flicker. When several
+  targets are equally close, page centre wins, then other objects, then page edges.
+* **Snap to grid** (magnet button, off by default): positions round to a 12-unit grid (6, 24 and
+  48 are available in the ▾ menu). Guides take priority over the grid. **Show grid** draws the
+  grid over the pages; it is display-only.
+* Hold **Alt (⌥)** while dragging to move freely without any snapping.
+* Resizing a table from its corner and a text box from its edge also snaps the moving edge.
+* **Position on page** (table bar ✥▾, text box toolbar): centre on page, centre horizontally or
+  vertically, or align to a page edge, using the object's real size (also on PDF pages).
+* Moving or aligning objects never moves ink. Each move is one undo step and is saved.
 
 ### Tables
 * Insert a table using a grid picker or by typing the number of rows and columns.
@@ -221,9 +257,22 @@ The backup file format is now version 2 (adds `pdfs`). Version 1 backups still i
 
 ## Tests
 
-`npm test` runs 75 unit tests (Vitest), 12 of them for alignment. `npm run test:browser` runs 26 browser scenarios with
+`npm test` runs 106 unit tests (Vitest). `npm run test:browser` runs 36 browser scenarios with
 Playwright, each twice: against the dev server (React Strict Mode) and against the production
-build, so 52 runs in total. The 8 alignment scenarios measure where text is drawn for all nine
+build, so 72 runs in total.
+
+New in 0.3: 31 unit tests for partial erasing (vector clipping, fragment ids and attributes,
+pressure at cut points, tiny-fragment removal, object vs stroke results), folders (nesting,
+cycle prevention, moving subtrees across collections, delete-moves-contents-up, sanitising
+damaged folder data, custom ordering and reordering) and snapping (grid, zoom-scaled thresholds,
+page centre, object edges and centres, priority, hysteresis, resize, page alignment with real and
+PDF page sizes). 10 browser scenarios: the stroke eraser cutting a line in two without touching a
+table, undo/redo and reload; the object eraser and highlighters; the eraser cursor size at two
+zooms; creating, opening and nesting folders, breadcrumbs, dragging in and back out; reordering
+switching to Custom order and persisting; cancelled and invalid drops, rename, and delete moving
+contents up; importing a PDF inside a folder; dragging a table to the page centre with a visible
+guide, ink unmoved and one undo step; Alt bypass and grid snapping; and Position on page for
+tables and text boxes, persisting after reload. The 8 alignment scenarios measure where text is drawn for all nine
 combinations at 100% and 150% zoom, and also cover wrapped and multi-line text, merged and split
 cells, ranges, whole-table selection and the mixed state, the editor matching the committed
 position, aligning during an edit, keyboard and IME input after aligning, undo and redo, tab
@@ -263,7 +312,12 @@ These were left out on purpose to keep the first build reliable:
   Ctrl + wheel do work.
 * **Palm rejection / pen-only drawing.** Any pointer draws while a drawing tool is active. Native
   Apple Pencil latency isn't claimed.
-* **Partial (pixel) eraser and lasso selection** of ink. The eraser removes whole strokes.
+* **Lasso selection** of ink.
+* **Library drag and drop is mouse-only.** Touch and pen use the Move to folder… menu items.
+* **Folders live inside collections.** Documents/Favourites/Recent show notebooks wherever they are
+  (with their location), but folders can't be created outside a collection.
+* **Snapping** applies to tables and text boxes (the movable page objects); ink is never snapped
+  or moved. Column-border drags in tables are not snapped.
 * **More than two panes per tab.** The model supports it; `MAX_PANES` is 2.
 * **Per-page storage.** Each save rewrites the whole notebook record. That's fine at prototype
   size, but large ink-heavy notebooks should move to a per-page store.

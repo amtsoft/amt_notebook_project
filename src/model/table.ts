@@ -337,7 +337,8 @@ export function tableSize(t: TableObject) {
 }
 
 export function moveTable(t: TableObject, x: number, y: number): TableObject {
-  return { ...t, x: Math.round(x), y: Math.round(y) };
+  // Hundredths of a unit, so centring on the page is exact.
+  return { ...t, x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
 }
 
 /** Scale all columns/rows so the table occupies the requested size. */

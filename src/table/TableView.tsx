@@ -17,12 +17,13 @@
  * the store at that moment, so an edit can never overwrite newer changes
  * with an old snapshot. Each edit is committed at most once.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cellAlignment, clearRange, expandRange, moveTable, normalizeRange, resizeTable, setColumnWidth, tableSize, type CellRange } from '../model/table';
 import { coveringCell, moveCursor, rangeText, tabCursor, type Dir } from '../model/tableNav';
 import type { OpResult, TableObject } from '../model/types';
 import { Icon } from '../ui/Icon';
 import { registerCellEditor } from './editSession';
+import { GuideContext, startObjectDrag } from '../editor/objectDrag';
 
 export interface CellPos {
   r: number;
@@ -71,6 +72,7 @@ const NAV_KEYS: Record<string, Dir> = { ArrowUp: 'up', ArrowDown: 'down', ArrowL
 export const TableView = memo(function TableView({ table, zoom, editable, selection, flash, onSelectionChange, onUpdate, onCellCommit }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const guides = useContext(GuideContext);
   const [preview, setPreview] = useState<Preview>(null);
   const [flashCell, setFlashCell] = useState<CellPos | null>(null);
   const [editingAt, setEditingAt] = useState<CellPos | null>(null);
@@ -415,16 +417,30 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
   const inputCell = editingAt ? coveringCell(t, editingAt) : active;
 
   return (
-    <div ref={rootRef} className={`table-obj${sel ? ' selected' : ''}${editable ? ' editable' : ''}`} style={{ left: t.x, top: t.y }} aria-label="Table">
+    <div ref={rootRef} data-object-id={table.id} className={`table-obj${sel ? ' selected' : ''}${editable ? ' editable' : ''}`} style={{ left: t.x, top: t.y }} aria-label="Table">
       {sel && editable && (
         <button
           className="obj-handle move-handle"
           aria-label="Move table (drag, or Alt+arrow keys)"
           title="Drag to move · Alt+arrows to nudge"
           tabIndex={-1}
-          onPointerDown={(e) =>
-            dragHandle(e, (dx, dy) => ({ x: Math.round(table.x + dx), y: Math.round(table.y + dy) }), 'Move table', (p, cur) => moveTable(cur, p.x!, p.y!))
-          }
+          onPointerDown={(e) => {
+            commitEdit();
+            startObjectDrag({
+              e,
+              objectEl: rootRef.current!,
+              x: table.x,
+              y: table.y,
+              zoom,
+              mode: 'move',
+              guides,
+              onPreview: (r) => setPreview({ x: r.x, y: r.y }),
+              onEnd: (r) => {
+                setPreview(null);
+                if (r && (r.x !== table.x || r.y !== table.y)) onUpdate((cur) => moveTable(cur, r.x, r.y), 'Move table');
+              },
+            });
+          }}
         >
           <Icon name="move" size={12} />
         </button>
@@ -527,19 +543,36 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
             title="Drag to resize the table"
             tabIndex={-1}
             onPointerDown={(e) => {
+              commitEdit();
+              // Snapping works on the *rendered* box (rows can grow with their text);
+              // the change is applied to the model's sizes, keeping minimum cell sizes.
               const base = tableSize(table);
-              dragHandle(
+              const shown = { w: rootRef.current!.offsetWidth, h: rootRef.current!.offsetHeight };
+              let sizes: Pick<TableObject, 'colWidths' | 'rowHeights'> | null = null;
+              startObjectDrag({
                 e,
-                (dx, dy) => {
-                  const r = resizeTable(table, base.width + dx, base.height + dy);
-                  return { colWidths: r.colWidths, rowHeights: r.rowHeights };
+                objectEl: rootRef.current!,
+                x: table.x,
+                y: table.y,
+                zoom,
+                mode: 'resize-corner',
+                guides,
+                onPreview: (r) => {
+                  const next = resizeTable(table, base.width + (r.w - shown.w), base.height + (r.h - shown.h));
+                  sizes = { colWidths: next.colWidths, rowHeights: next.rowHeights };
+                  setPreview(sizes);
                 },
-                'Resize table',
-                (p, cur) =>
-                  cur.colWidths.length === p.colWidths!.length && cur.rowHeights.length === p.rowHeights!.length
-                    ? { ...cur, colWidths: p.colWidths!, rowHeights: p.rowHeights! }
-                    : cur,
-              );
+                onEnd: (r) => {
+                  setPreview(null);
+                  const p = sizes;
+                  if (r && p)
+                    onUpdate(
+                      (cur) =>
+                        cur.colWidths.length === p.colWidths.length && cur.rowHeights.length === p.rowHeights.length ? { ...cur, colWidths: p.colWidths, rowHeights: p.rowHeights } : cur,
+                      'Resize table',
+                    );
+                },
+              });
             }}
             style={{ left: size.width - 6, top: 'calc(100% - 6px)' }}
           />

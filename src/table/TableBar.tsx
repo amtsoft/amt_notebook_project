@@ -9,6 +9,7 @@ import * as A from '../state/actions';
 import { Icon, type IconName } from '../ui/Icon';
 import { openMenuAt } from '../ui/menu';
 import { selectionRange, type TableSelection } from './TableView';
+import { pageAlignMenu } from '../editor/objectAlign';
 
 interface Props {
   notebookId: string;
@@ -157,6 +158,19 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
         <Icon name="chevronDown" size={10} />
       </button>
       {btn('eraser', 'Clear cell text', () => commit((t) => T.clearRange(t, range), 'Clear cells'))}
+      <span className="sep" />
+      <button
+        className="btn flat icon-menu"
+        aria-label="Position table on page"
+        title="Position on page (centre, edges)"
+        onClick={(e) => {
+          flushCellEdits();
+          openMenuAt(e.currentTarget, pageAlignMenu(notebookId, pageId, table.id));
+        }}
+      >
+        <Icon name="move" />
+        <Icon name="chevronDown" size={10} />
+      </button>
       <span className="sep" />
       {btn('trash', 'Delete table', () => {
         flushCellEdits();

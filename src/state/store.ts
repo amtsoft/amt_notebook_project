@@ -18,6 +18,12 @@ export interface ToolSettings {
   eraserSize: number;
   /** 'stroke' erases only where the eraser passes; 'object' removes whole strokes. */
   eraserMode: 'stroke' | 'object';
+  /** Object positioning (0.3). */
+  snapToGrid: boolean;
+  smartGuides: boolean;
+  showGrid: boolean;
+  /** Snap grid spacing in page units. */
+  gridSize: number;
 }
 
 export type SaveState = 'loading' | 'saved' | 'saving' | 'pending' | 'error' | 'unavailable';
@@ -73,6 +79,10 @@ export const defaultTools: ToolSettings = {
   highlighterWidth: 18,
   eraserSize: 10,
   eraserMode: 'stroke',
+  snapToGrid: false,
+  smartGuides: true,
+  showGrid: false,
+  gridSize: 12,
 };
 
 const initial: AppState = {

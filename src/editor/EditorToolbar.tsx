@@ -275,6 +275,38 @@ export function EditorToolbar({ onHelp }: { onHelp: () => void }) {
       >
         <Icon name="split" /> <span className="hide-narrow">Split</span> <Icon name="chevronDown" size={10} />
       </button>
+      <div className="seg">
+        <button
+          className="btn icon"
+          aria-pressed={tools.snapToGrid}
+          aria-label="Snap to grid"
+          title={`Snap objects to a ${tools.gridSize}-unit grid when moving (hold Alt to move freely)`}
+          onClick={() => A.setTools({ snapToGrid: !tools.snapToGrid })}
+        >
+          <Icon name="magnet" />
+        </button>
+        <button
+          className="btn icon snap-more"
+          aria-label="Snapping and grid options"
+          title="Snapping and grid options"
+          onClick={(e) =>
+            openMenuAt(e.currentTarget, [
+              { heading: 'Moving objects' },
+              { label: 'Snap to grid', checked: tools.snapToGrid, onSelect: () => A.setTools({ snapToGrid: !tools.snapToGrid }) },
+              { label: 'Smart guides (page and objects)', checked: tools.smartGuides, onSelect: () => A.setTools({ smartGuides: !tools.smartGuides }) },
+              { label: 'Show grid', checked: tools.showGrid, onSelect: () => A.setTools({ showGrid: !tools.showGrid }) },
+              {
+                label: `Grid spacing: ${tools.gridSize}`,
+                submenu: [6, 12, 24, 48].map((g) => ({ label: `${g} units${g === 12 ? ' (default)' : ''}`, checked: tools.gridSize === g, onSelect: () => A.setTools({ gridSize: g }) })),
+              },
+              'separator',
+              { label: 'Tip: hold Alt (⌥) while dragging to move freely', disabled: true },
+            ])
+          }
+        >
+          <Icon name="chevronDown" size={10} />
+        </button>
+      </div>
       <button
         className="btn icon"
         disabled={!pane}

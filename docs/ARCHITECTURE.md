@@ -106,6 +106,38 @@ Navigation is pure and separately tested (`model/tableNav.ts`): positions are gr
 the visible cell is the one covering the position, and moves leave the current (merged) cell
 from its edge.
 
+### Eraser (0.3)
+Partial erasing is vector clipping in `model/erase.ts`, not pixel masking, so erased ink stays
+ordinary strokes for rendering, search-free storage, backups and undo. Each pointer event adds a
+capsule (the segment from the previous eraser point to the current one, with the eraser radius).
+A stroke point is removed when it is within *radius + half the stroke width* of a capsule, so
+anything visibly under the cursor circle goes. Where a segment crosses the boundary, the exact cut
+point is found by bisection and pressure is interpolated there. Pieces shorter than about the stroke
+width are dropped. `InkLayer` clips a working copy on every event for immediate feedback and only
+commits on pointer-up, as one `editPage` (one undo step) through `applyStrokeReplacements`, which
+replaces erased strokes in place and keeps any added meanwhile. A cancel restores the committed
+strokes.
+
+### Folders and custom order (0.3)
+Folders are a flat list stored in the `meta` store under `folders` (no IndexedDB version change)
+and in `state.folders`. Pure operations live in `model/folders.ts` (child lists, paths, subtree,
+cycle checks, move with notebooks across collections, delete-moves-contents-up, sanitising). The
+library section for a collection carries an optional `folderId`, so a location is
+`{collectionId, folderId}`. Custom order is a per-notebook `sortIndex`, compared only within one
+location. Library drag and drop (`library/libDnd.ts`) is a small pointer-based controller: drop
+targets are found with `elementFromPoint` and `data-lib-*` attributes, the overlay and indicators
+come from a tiny external store, and Escape or an invalid target cancels.
+
+### Snapping (0.3)
+`model/snap.ts` is pure geometry in page units: candidates are the object's start, centre and end
+on each axis against the page centre, other objects' edges and centres, and page edges, in that
+priority, within `6 px ÷ zoom`. An engaged target holds until 1.5× the threshold (hysteresis). The
+grid is the fallback. `editor/objectDrag.ts` runs move and resize drags for tables and text boxes:
+it measures the page and sibling objects from the DOM (`data-object-id`, real rendered sizes) once
+at drag start, previews through the component, reports guides to `GuideLayer` through a context,
+and commits once on release. Alt bypasses snapping. Page alignment commands use the same measured
+sizes (`editor/objectAlign.ts`).
+
 ## Where to extend
 
 * **Discipline presets** — add entries to `PRESETS` in `model/catalog.ts` (page formats,

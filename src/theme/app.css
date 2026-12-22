@@ -579,3 +579,15 @@ kbd {
 .picker-row:hover { background: var(--surface-hover); }
 .picker-row.disabled { opacity: 0.45; cursor: not-allowed; }
 .picker-row input { margin: 0; }
+
+/* ================================================================ snapping (0.3) */
+.snap-grid {
+  position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(to right, rgba(91, 73, 214, 0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(91, 73, 214, 0.12) 1px, transparent 1px);
+}
+.guide-layer { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
+.guide { position: absolute; background: #e0437a; }
+.guide.page { background: #e0437a; opacity: 0.85; }
+.snap-more { width: 18px !important; }
+.eraser-mode { padding: 0 8px; }
+.table-bar .icon-menu { padding: 0 4px; gap: 1px; }

@@ -65,6 +65,7 @@ const P: Record<string, string> = {
   alignBottom: 'M2.5 13.5h11M5 8h6M5 10.5h6',
   eraserPart: 'M2 12.5c2-3 3.5-3.5 5-1.5M9.5 8.5c1.5 1.5 3 1 4.5-2M7.6 9.6h1.6',
   eraserWhole: 'M2 11c3-5 6-6 12-4M3 4.5l10 9M13 4.5l-10 9',
+  magnet: 'M4 2.5v5.5a4 4 0 0 0 8 0V2.5M4 2.5h2.5v5.5a1.5 1.5 0 0 0 3 0V2.5H12M4 5.5h2.5M9.5 5.5H12',
   home: 'M2 7.5 8 2.5l6 5M3.5 6.3v7.2h9V6.3',
   file: 'M4 1.5h5.5l3 3v10H4zM9.5 1.5v3h3',
 };
