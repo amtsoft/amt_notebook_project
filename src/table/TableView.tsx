@@ -18,7 +18,7 @@
  * with an old snapshot. Each edit is committed at most once.
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { clearRange, expandRange, moveTable, normalizeRange, resizeTable, setColumnWidth, tableSize, type CellRange } from '../model/table';
+import { cellAlignment, clearRange, expandRange, moveTable, normalizeRange, resizeTable, setColumnWidth, tableSize, type CellRange } from '../model/table';
 import { coveringCell, moveCursor, rangeText, tabCursor, type Dir } from '../model/tableNav';
 import type { OpResult, TableObject } from '../model/types';
 import { Icon } from '../ui/Icon';
@@ -156,6 +156,13 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
   useLayoutEffect(() => {
     if (!sel && session.current) commitEdit();
   }, [sel, commitEdit]);
+  // The selection was moved away from the cell being edited by something else (e.g. the table bar): commit.
+  useLayoutEffect(() => {
+    const s = session.current;
+    if (!s || !sel) return;
+    const c = coveringCell(table, sel.anchor);
+    if (c.row !== s.row || c.col !== s.col) commitEdit();
+  }, [sel?.anchor.r, sel?.anchor.c, table, commitEdit]); // eslint-disable-line react-hooks/exhaustive-deps
   // Becoming read-only (reference mode, other tool) commits too.
   useLayoutEffect(() => {
     if (!editable && session.current) commitEdit();
@@ -296,6 +303,13 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
     }
 
     // ---------------- selected mode
+    if (mod && !e.altKey && e.key.toLowerCase() === 'a') {
+      // Select every cell of the table (e.g. to align the whole table).
+      e.preventDefault();
+      e.stopPropagation();
+      select({ r: 0, c: 0 }, { r: tb.rowHeights.length - 1, c: tb.colWidths.length - 1 });
+      return;
+    }
     const dir = NAV_KEYS[e.key];
     if (dir && !mod) {
       e.preventDefault();
@@ -338,8 +352,44 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
     const el = e.currentTarget;
     liveValue.current = el.value;
     if (!session.current && !composing.current && el.value !== '') beginEdit('typed');
-    autosize(el);
+    fitEditor();
   };
+
+  /**
+   * Size the editor to its cell and place the text exactly where the
+   * committed text will be: same width, same wrapping, and a top padding that
+   * reproduces the cell's vertical alignment. Taller text grows downwards.
+   */
+  const fitEditor = useCallback(() => {
+    const el = inputRef.current;
+    const at = session.current;
+    if (!el) return;
+    if (!at) {
+      el.style.height = '';
+      el.style.minHeight = '';
+      el.style.paddingTop = '';
+      return;
+    }
+    const cellEl = rootRef.current?.querySelector<HTMLElement>(`[data-row="${at.row}"][data-col="${at.col}"]`);
+    if (!cellEl) return;
+    const v = cellEl.dataset.valign;
+    // Measure the text's own height (min-height would otherwise make it the cell height).
+    el.style.minHeight = '0px';
+    el.style.paddingTop = `${EDITOR_PAD_TOP}px`;
+    el.style.height = '0px';
+    const content = el.scrollHeight;
+    const cellH = cellEl.offsetHeight;
+    const free = Math.max(0, cellH - content);
+    const f = v === 'middle' ? 0.5 : v === 'bottom' ? 1 : 0;
+    el.style.paddingTop = `${EDITOR_PAD_TOP + free * f}px`;
+    el.style.height = `${Math.max(cellH, content)}px`;
+  }, []);
+
+  // Re-fit when editing starts and whenever the cell's size or alignment changes.
+  const editCell = editingAt ? coveringCell(t, editingAt) : null;
+  useLayoutEffect(() => {
+    fitEditor();
+  }, [editingAt?.r, editingAt?.c, editCell?.align, editCell?.valign, editCell?.rowSpan, editCell?.colSpan, t.colWidths, t.rowHeights, fitEditor]);
 
   const onCompositionStart = () => {
     composing.current = true;
@@ -405,6 +455,8 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
               data-row={cell.row}
               data-col={cell.col}
               className={`tbl-cell${selected ? ' in-range' : ''}${isActive && editable ? ' active' : ''}${flashing ? ' flash' : ''}${isEditing ? ' editing' : ''}`}
+              data-align={cellAlignment(cell).align}
+              data-valign={cellAlignment(cell).valign}
               style={{
                 gridRow: `${cell.row + 1} / span ${cell.rowSpan}`,
                 gridColumn: `${cell.col + 1} / span ${cell.colSpan}`,
@@ -435,6 +487,7 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
             style={{
               gridRow: `${inputCell.row + 1} / span ${inputCell.rowSpan}`,
               gridColumn: `${inputCell.col + 1} / span ${inputCell.colSpan}`,
+              textAlign: cellAlignment(inputCell).align,
             }}
             onKeyDown={onInputKeyDown}
             onInput={onInput}
@@ -496,9 +549,5 @@ export const TableView = memo(function TableView({ table, zoom, editable, select
   );
 });
 
-/** Let the editor grow downwards over the cells below while typing long or multiline text. */
-function autosize(el: HTMLTextAreaElement) {
-  if (!el.classList.contains('editing')) return;
-  el.style.height = 'auto';
-  el.style.height = `${el.scrollHeight}px`;
-}
+/** Editor padding: matches the cell's 5px/7px padding plus the cell's 1px right/bottom border. */
+const EDITOR_PAD_TOP = 5;

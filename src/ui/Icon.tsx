@@ -57,6 +57,12 @@ const P: Record<string, string> = {
   move: 'M8 1.5v13M1.5 8h13M8 1.5 6.3 3.2M8 1.5l1.7 1.7M8 14.5l-1.7-1.7M8 14.5l1.7-1.7M1.5 8l1.7-1.7M1.5 8l1.7 1.7M14.5 8l-1.7-1.7M14.5 8l-1.7 1.7',
   keyboard: 'M1.5 4h13v8h-13zM4 6.5h.01M6.5 6.5h.01M9 6.5h.01M11.5 6.5h.01M5 9.5h6',
   help: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zM6.3 6.3A1.8 1.8 0 1 1 8 8.2v1M8 11.5h.01',
+  alignLeft: 'M2.5 3.5h11M2.5 6.5h7M2.5 9.5h11M2.5 12.5h7',
+  alignCenter: 'M2.5 3.5h11M4.5 6.5h7M2.5 9.5h11M4.5 12.5h7',
+  alignRight: 'M2.5 3.5h11M6.5 6.5h7M2.5 9.5h11M6.5 12.5h7',
+  alignTop: 'M2.5 2.5h11M5 5.5h6M5 8h6',
+  alignMiddle: 'M2.5 2.5h11M2.5 13.5h11M5 6.8h6M5 9.2h6',
+  alignBottom: 'M2.5 13.5h11M5 8h6M5 10.5h6',
   home: 'M2 7.5 8 2.5l6 5M3.5 6.3v7.2h9V6.3',
   file: 'M4 1.5h5.5l3 3v10H4zM9.5 1.5v3h3',
 };

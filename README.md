@@ -128,6 +128,26 @@ Everything in them can be edited or deleted.
   memory for the session and asked for again after a refresh. A page that can't be unlocked shows
   an **Enter password** button.
 
+### Table cell alignment (0.2.2)
+
+When a cell or range is selected, the table bar shows two compact groups of buttons: **align
+left, centre, right** and **align top, middle, bottom**.
+
+* They apply to the active cell, a Shift-selected range, a merged cell (as one cell) or the whole
+  table. Select the whole table with **Ctrl/⌘+A** in a selected cell, or the table icon at the left
+  of the table bar.
+* Only the chosen axis changes, and only on the selected cells.
+* Pressed buttons show the current setting. When the selected cells differ, each value in use
+  is shown striped (`aria-pressed="mixed"`), with a "Mixed" label.
+* Alignment works with wrapped and multi-line text, taller rows, wider columns, merged cells and
+  any zoom. Text stays in the same place while you edit it.
+* Merging keeps the top-left cell's alignment. Splitting gives every piece the merged cell's
+  alignment. New rows and columns start at left/top.
+* Changing alignment while typing first saves the text, then aligns it.
+* Each alignment change is one undo step. Alignment is saved with the notebook and included in
+  backups, and it never moves ink.
+* Cells from older notebooks have no alignment stored and show left/top, exactly as before.
+
 ### Table keyboard behaviour (0.2.1)
 
 A table has two clear states: a cell is **selected** (lavender fill, outline) or being **edited**
@@ -145,6 +165,7 @@ A table has two clear states: a cell is **selected** (lavender fill, outline) or
 | Escape | deselect the table | cancel; the cell keeps its previous value |
 | Delete / Backspace | clear the selected cells (undoable) | delete text |
 | Ctrl/⌘+C, X, V | copy, cut or paste cells (tab-separated) | normal text copy, cut, paste |
+| Ctrl/⌘+A | select the whole table | select all text in the cell |
 | Ctrl/⌘+Z, Shift+Z | notebook undo / redo (one step per committed edit) | the editor's own text undo |
 | Alt+Arrow | nudge the table | – |
 
@@ -200,9 +221,13 @@ The backup file format is now version 2 (adds `pdfs`). Version 1 backups still i
 
 ## Tests
 
-`npm test` runs 63 unit tests (Vitest). `npm run test:browser` runs 18 browser scenarios with
+`npm test` runs 75 unit tests (Vitest), 12 of them for alignment. `npm run test:browser` runs 26 browser scenarios with
 Playwright, each twice: against the dev server (React Strict Mode) and against the production
-build, so 36 runs in total. They cover selecting and typing, keeping the first character, F2 and
+build, so 52 runs in total. The 8 alignment scenarios measure where text is drawn for all nine
+combinations at 100% and 150% zoom, and also cover wrapped and multi-line text, merged and split
+cells, ranges, whole-table selection and the mixed state, the editor matching the committed
+position, aligning during an edit, keyboard and IME input after aligning, undo and redo, tab
+switching, refreshing, older data, and ink staying put. The table-input scenarios cover selecting and typing, keeping the first character, F2 and
 double-click editing, Enter, Tab, Shift+Tab and arrow keys, Escape, clicking away, rapid entry,
 switching notebooks mid-edit, refreshing, merged cells, Chinese, Japanese and Korean IME
 composition (including Enter on a candidate), paste, undo and redo, two panes on one table,

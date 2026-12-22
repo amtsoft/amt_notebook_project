@@ -21,7 +21,7 @@ All types are defined in `src/model/types.ts`. In short:
 | `Notebook` | `id`, `title`, `cover {color, motif}`, `collectionId`, `favorite`, `pageSize {id,name,width,height}`, `defaultTemplate`, `pages[]`, `createdAt`, `modifiedAt`, `lastOpenedAt`, `deletedAt`, `presetId` |
 | `Page` | `id`, `title` ("" = show "Page N"), `template` (`blank` `ruled` `grid` `dots` `hanzi`), `bookmarked`, `objects[]`, `strokes[]`, optional `size {width,height}` (when different from the notebook), optional `background {kind:"pdf", pdfId, pageIndex}` |
 | `TableObject` | `type:"table"`, `id`, `x`, `y`, `colWidths[]`, `rowHeights[]` (minimum heights), `cells[]` |
-| `TableCell` | `row`, `col`, `rowSpan`, `colSpan`, `text`, optional `background` |
+| `TableCell` | `row`, `col`, `rowSpan`, `colSpan`, `text`, optional `background`, optional `align` (`left` `center` `right`) and `valign` (`top` `middle` `bottom`); absent means left/top (0.2.2, no format version change) |
 | `TextObject` | `type:"text"`, `id`, `x`, `y`, `width`, `text`, `fontSize` |
 | `InkStroke` | `id`, `tool` (`pen` / `highlighter`), `color`, `width`, `points` (flat `[x, y, pressure, …]`), `hasPressure`, `createdAt` |
 

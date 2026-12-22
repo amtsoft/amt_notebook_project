@@ -78,7 +78,14 @@ export interface TableCell {
   colSpan: number;
   text: string;
   background?: string;
+  /** Horizontal text alignment. Absent = 'left' (all cells before 0.2.2). */
+  align?: HAlign;
+  /** Vertical text alignment. Absent = 'top' (all cells before 0.2.2). */
+  valign?: VAlign;
 }
+
+export type HAlign = 'left' | 'center' | 'right';
+export type VAlign = 'top' | 'middle' | 'bottom';
 
 export interface TableObject {
   type: 'table';

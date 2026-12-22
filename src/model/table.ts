@@ -8,7 +8,7 @@
  * tests and by import.
  */
 import { newId } from './ids';
-import { fail, ok, type OpResult, type TableCell, type TableObject } from './types';
+import { fail, ok, type HAlign, type OpResult, type TableCell, type TableObject, type VAlign } from './types';
 
 export interface CellRange {
   r1: number;
@@ -155,8 +155,12 @@ export function mergeRange(t: TableObject, range: CellRange): OpResult<TableObje
     colSpan: r.c2 - r.c1 + 1,
     text: ordered.map((c) => c.text.trim()).filter(Boolean).join('\n'),
     background: ordered[0].background,
+    align: ordered[0].align,
+    valign: ordered[0].valign,
   };
   if (merged.background === undefined) delete merged.background;
+  if (merged.align === undefined) delete merged.align;
+  if (merged.valign === undefined) delete merged.valign;
   const cells = sortCells([...t.cells.filter((c) => !hit.includes(c)), merged]);
   return ok({ ...t, cells });
 }
@@ -172,6 +176,8 @@ export function splitCell(t: TableObject, row: number, col: number): OpResult<Ta
       const first = r === cell.row && c === cell.col;
       const piece: TableCell = { row: r, col: c, rowSpan: 1, colSpan: 1, text: first ? cell.text : '' };
       if (cell.background) piece.background = cell.background;
+      if (cell.align) piece.align = cell.align;
+      if (cell.valign) piece.valign = cell.valign;
       pieces.push(piece);
     }
   }
@@ -257,6 +263,64 @@ export function setRangeBackground(t: TableObject, range: CellRange, background:
       else delete next.background;
       return next;
     }),
+  };
+}
+
+/* ---------------------------------------------------- alignment */
+
+export const H_ALIGNS: HAlign[] = ['left', 'center', 'right'];
+export const V_ALIGNS: VAlign[] = ['top', 'middle', 'bottom'];
+
+/** Effective alignment of a cell; unknown or missing values fall back to left/top. */
+export function cellAlignment(c: Pick<TableCell, 'align' | 'valign'>): { align: HAlign; valign: VAlign } {
+  return {
+    align: H_ALIGNS.includes(c.align as HAlign) ? (c.align as HAlign) : 'left',
+    valign: V_ALIGNS.includes(c.valign as VAlign) ? (c.valign as VAlign) : 'top',
+  };
+}
+
+/**
+ * Set horizontal and/or vertical alignment of every cell touching the range
+ * (merged cells count as one). Only the given axis changes. Default values
+ * are stored as "absent" so older data and new data look the same.
+ */
+export function setRangeAlignment(t: TableObject, range: CellRange, a: { align?: HAlign; valign?: VAlign }): TableObject {
+  const r = normalizeRange(range);
+  let changed = false;
+  const cells = t.cells.map((c) => {
+    if (!intersects(c, r)) return c;
+    const cur = cellAlignment(c);
+    const align = a.align ?? cur.align;
+    const valign = a.valign ?? cur.valign;
+    // Compare stored values (absent = default) so invalid legacy values also get normalised.
+    if (c.align === (align === 'left' ? undefined : align) && c.valign === (valign === 'top' ? undefined : valign)) return c;
+    changed = true;
+    const next: TableCell = { ...c };
+    if (align === 'left') delete next.align;
+    else next.align = align;
+    if (valign === 'top') delete next.valign;
+    else next.valign = valign;
+    return next;
+  });
+  return changed ? { ...t, cells } : t;
+}
+
+/** Alignment shared by all cells in the range, or 'mixed'. */
+export function rangeAlignment(t: TableObject, range: CellRange): { align: HAlign | 'mixed'; valign: VAlign | 'mixed'; aligns: Set<HAlign>; valigns: Set<VAlign> } {
+  const r = normalizeRange(range);
+  const aligns = new Set<HAlign>();
+  const valigns = new Set<VAlign>();
+  for (const c of t.cells) {
+    if (!intersects(c, r)) continue;
+    const a = cellAlignment(c);
+    aligns.add(a.align);
+    valigns.add(a.valign);
+  }
+  return {
+    align: aligns.size === 1 ? [...aligns][0] : 'mixed',
+    valign: valigns.size === 1 ? [...valigns][0] : 'mixed',
+    aligns,
+    valigns,
   };
 }
 

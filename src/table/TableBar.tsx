@@ -4,7 +4,7 @@ import { removeObject } from '../model/notebook';
 import { getState } from '../state/store';
 import { flushCellEdits } from './editSession';
 import * as T from '../model/table';
-import type { OpResult, TableObject } from '../model/types';
+import type { HAlign, OpResult, TableObject, VAlign } from '../model/types';
 import * as A from '../state/actions';
 import { Icon, type IconName } from '../ui/Icon';
 import { openMenuAt } from '../ui/menu';
@@ -28,6 +28,7 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
   const rows = range.r2 - range.r1 + 1;
   const cols = range.c2 - range.c1 + 1;
   const anchorCell = T.cellAt(table, selection.anchor.r, selection.anchor.c);
+  const alignState = T.rangeAlignment(table, range);
   const mergedInRange = table.cells.filter(
     (c) => (c.rowSpan > 1 || c.colSpan > 1) && c.row >= range.r1 && c.row <= range.r2 && c.col >= range.c1 && c.col <= range.c2,
   );
@@ -73,7 +74,18 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
   return (
     <div className="table-bar" role="toolbar" aria-label="Table tools" onPointerDown={(e) => e.preventDefault()}>
       <span className="table-bar-title">
-        <Icon name="table" /> Table · {T.rowCount(table)}×{T.colCount(table)}
+        <button
+          className="btn icon flat"
+          aria-label="Select all cells (Ctrl/⌘+A)"
+          title="Select all cells (Ctrl/⌘+A)"
+          onClick={() => {
+            flushCellEdits();
+            onSelection({ ...selection, anchor: { r: 0, c: 0 }, focus: { r: T.rowCount(table) - 1, c: T.colCount(table) - 1 }, editing: null });
+          }}
+        >
+          <Icon name="table" />
+        </button>
+        Table · {T.rowCount(table)}×{T.colCount(table)}
         <span className="muted"> · {rows > 1 || cols > 1 ? `${rows}×${cols} selected` : `R${range.r1 + 1} C${range.c1 + 1}`}</span>
       </span>
       <span className="sep" />
@@ -101,6 +113,31 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
         mergedInRange.length === 0 && !(anchorCell && (anchorCell.rowSpan > 1 || anchorCell.colSpan > 1)),
         'Split',
       )}
+      <span className="sep" />
+      <AlignGroup
+        label="Horizontal alignment"
+        options={[
+          ['left', 'alignLeft', 'Align left'],
+          ['center', 'alignCenter', 'Align centre'],
+          ['right', 'alignRight', 'Align right'],
+        ]}
+        current={alignState.aligns}
+        onPick={(v) => commit((t) => T.setRangeAlignment(t, range, { align: v as HAlign }), 'Align cells')}
+      />
+      <AlignGroup
+        label="Vertical alignment"
+        options={[
+          ['top', 'alignTop', 'Align top'],
+          ['middle', 'alignMiddle', 'Align middle'],
+          ['bottom', 'alignBottom', 'Align bottom'],
+        ]}
+        current={alignState.valigns}
+        onPick={(v) => commit((t) => T.setRangeAlignment(t, range, { valign: v as VAlign }), 'Align cells')}
+      />
+      {(alignState.align === 'mixed' || alignState.valign === 'mixed') && (
+        <span className="mixed-note" title="The selected cells use different alignments">Mixed</span>
+      )}
+      <span className="sep" />
       <button
         className="btn icon flat"
         aria-label="Cell colour"
@@ -138,5 +175,31 @@ export function TableBar({ notebookId, pageId, table, selection, onSelection }: 
         Done
       </button>
     </div>
+  );
+}
+
+/**
+ * Three toggle buttons for one alignment axis. A button is pressed when every
+ * selected cell uses that value, and "mixed" when only some of them do.
+ */
+function AlignGroup({ label, options, current, onPick }: { label: string; options: [string, IconName, string][]; current: Set<string>; onPick: (v: string) => void }) {
+  return (
+    <span className="seg align-group" role="group" aria-label={label}>
+      {options.map(([value, icon, name]) => {
+        const pressed = current.has(value) ? (current.size === 1 ? true : 'mixed') : false;
+        return (
+          <button
+            key={value}
+            className={`btn icon flat${pressed === 'mixed' ? ' mixed' : ''}`}
+            aria-pressed={pressed}
+            aria-label={pressed === 'mixed' ? `${name} (some selected cells)` : name}
+            title={pressed === 'mixed' ? `${name} — currently used by some of the selected cells` : name}
+            onClick={() => onPick(value)}
+          >
+            <Icon name={icon} />
+          </button>
+        );
+      })}
+    </span>
   );
 }

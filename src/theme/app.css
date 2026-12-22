@@ -445,7 +445,15 @@ kbd {
 /* tables */
 .table-obj { position: absolute; outline: none; }
 .tbl { position: relative; display: grid; border-top: 1px solid #6d6a8a; border-left: 1px solid #6d6a8a; background: transparent; font-family: var(--font-note); font-size: 14px; line-height: 1.35; }
-.tbl-cell { position: relative; border-right: 1px solid #6d6a8a; border-bottom: 1px solid #6d6a8a; padding: 5px 7px; min-width: 0; overflow-wrap: anywhere; }
+.tbl-cell {
+  position: relative; display: flex; flex-direction: column; justify-content: flex-start;
+  border-right: 1px solid #6d6a8a; border-bottom: 1px solid #6d6a8a; padding: 5px 7px; min-width: 0; overflow-wrap: anywhere;
+}
+/* Text alignment (0.2.2). Cells without settings stay left/top as before. */
+.tbl-cell[data-valign="middle"] { justify-content: center; }
+.tbl-cell[data-valign="bottom"] { justify-content: flex-end; }
+.tbl-cell[data-align="center"] .cell-text { text-align: center; }
+.tbl-cell[data-align="right"] .cell-text { text-align: right; }
 .table-obj.editable .tbl-cell { cursor: cell; }
 .cell-text { white-space: pre-wrap; }
 .tbl-cell.in-range::after { content: ""; position: absolute; inset: 0; background: rgba(91, 73, 214, 0.13); pointer-events: none; }
@@ -456,6 +464,7 @@ kbd {
 .cell-input {
   position: absolute; top: 0; left: 0; width: 100%; min-height: 100%; height: 100%; margin: 0; padding: 5px 7px; box-sizing: border-box;
   border: 0; outline: none; resize: none; overflow: hidden; font: inherit; line-height: inherit; color: transparent; caret-color: transparent;
+  padding: 5px 8px 6px 7px; /* = cell padding + its 1px right/bottom border, so text wraps and sits identically */
   background: transparent; opacity: 0; pointer-events: none; z-index: 2; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .cell-input.editing {
@@ -519,3 +528,8 @@ kbd {
 }
 .pdf-status.error { color: var(--text-2); background: repeating-linear-gradient(135deg, #fff 0 12px, var(--surface-chrome) 12px 24px); }
 .page-frame[data-pdf-blocked] .ink-layer { pointer-events: none; }
+
+/* Table alignment controls (0.2.2) */
+.align-group .btn.icon { min-width: 26px; width: 26px; padding: 0; }
+.align-group .btn.mixed { background: repeating-linear-gradient(135deg, var(--accent-lavender) 0 3px, transparent 3px 6px); border-color: var(--line); }
+.mixed-note { font-size: 11px; color: var(--text-2); padding: 0 4px; }
