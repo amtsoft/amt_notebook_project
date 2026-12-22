@@ -21,7 +21,7 @@ const TOOLS: { id: Tool; label: string; icon: IconName; key: string }[] = [
   { id: 'select', label: 'Select & navigate', icon: 'cursor', key: 'V' },
   { id: 'pen', label: 'Pen', icon: 'pen', key: 'P' },
   { id: 'highlighter', label: 'Highlighter', icon: 'highlighter', key: 'H' },
-  { id: 'eraser', label: 'Eraser (removes whole strokes)', icon: 'eraser', key: 'E' },
+  { id: 'eraser', label: 'Eraser', icon: 'eraser', key: 'E' },
 ];
 
 function objectBottom(o: PageObject) {
@@ -172,13 +172,43 @@ export function EditorToolbar({ onHelp }: { onHelp: () => void }) {
         </>
       )}
       {tools.tool === 'eraser' && (
-        <div className="seg" role="radiogroup" aria-label="Eraser size">
-          {[6, 10, 18].map((w) => (
-            <button key={w} role="radio" aria-checked={tools.eraserSize === w} className="btn icon" aria-label={`Eraser size ${w}`} onClick={() => A.setTools({ eraserSize: w })}>
-              <span className="width-dot hollow" style={{ width: w * 0.7, height: w * 0.7 }} />
+        <>
+          <div className="seg" role="radiogroup" aria-label="Eraser mode">
+            <button
+              role="radio"
+              aria-checked={tools.eraserMode !== 'object'}
+              className="btn eraser-mode"
+              title="Stroke eraser: erases only the ink under the eraser, like a real eraser. Strokes you cut through are split."
+              onClick={() => A.setTools({ eraserMode: 'stroke' })}
+            >
+              <Icon name="eraserPart" /> Stroke
             </button>
-          ))}
-        </div>
+            <button
+              role="radio"
+              aria-checked={tools.eraserMode === 'object'}
+              className="btn eraser-mode"
+              title="Object eraser: touching any part of a pen or highlighter stroke removes the whole stroke."
+              onClick={() => A.setTools({ eraserMode: 'object' })}
+            >
+              <Icon name="eraserWhole" /> Object
+            </button>
+          </div>
+          <div className="seg" role="radiogroup" aria-label="Eraser size">
+            {[6, 10, 18, 30].map((w) => (
+              <button
+                key={w}
+                role="radio"
+                aria-checked={tools.eraserSize === w}
+                className="btn icon"
+                aria-label={`Eraser diameter ${w * 2}`}
+                title={`Eraser diameter ${w * 2} (page units)`}
+                onClick={() => A.setTools({ eraserSize: w })}
+              >
+                <span className="width-dot hollow" style={{ width: Math.min(16, 3 + w * 0.45), height: Math.min(16, 3 + w * 0.45) }} />
+              </button>
+            ))}
+          </div>
+        </>
       )}
       <span className="sep" />
       <button className="btn icon" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled={!canUndo(nbId)} onClick={() => nbId && A.undo(nbId)}>

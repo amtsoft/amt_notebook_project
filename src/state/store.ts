@@ -16,6 +16,8 @@ export interface ToolSettings {
   highlighterColor: string;
   highlighterWidth: number;
   eraserSize: number;
+  /** 'stroke' erases only where the eraser passes; 'object' removes whole strokes. */
+  eraserMode: 'stroke' | 'object';
 }
 
 export type SaveState = 'loading' | 'saved' | 'saving' | 'pending' | 'error' | 'unavailable';
@@ -68,6 +70,7 @@ export const defaultTools: ToolSettings = {
   highlighterColor: '#fff07a',
   highlighterWidth: 18,
   eraserSize: 10,
+  eraserMode: 'stroke',
 };
 
 const initial: AppState = {

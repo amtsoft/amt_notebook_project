@@ -12,6 +12,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { newId } from '../model/ids';
 import { clientToPage, simplifyPoints, strokesHitAlong } from '../model/ink';
+import { eraseFromStrokes } from '../model/erase';
 import type { InkStroke } from '../model/types';
 import { getState, type Tool } from '../state/store';
 import { canvasScale, drawHighlighter, drawPenSegments, drawStrokes } from './render';
@@ -24,7 +25,10 @@ interface Props {
   /** Active drawing tool, or null when the layer should let pointers through. */
   tool: Tool | null;
   onStroke: (s: InkStroke) => void;
+  /** Object eraser: remove these whole strokes. */
   onErase: (ids: Set<string>) => void;
+  /** Stroke eraser: replace each erased original stroke (by id) with its surviving fragments. */
+  onErasePartial: (replacements: Map<string, InkStroke[]>) => void;
   onActivate?: () => void;
 }
 
@@ -38,10 +42,17 @@ interface Active {
   points: number[];
   drawnUpTo: number;
   last: { x: number; y: number };
+  /** Object eraser: ids touched so far. */
   erased: Set<string>;
+  /** Stroke eraser: working copy of the strokes during the gesture. */
+  mode: 'stroke' | 'object';
+  work: InkStroke[];
+  /** Fragment id → id of the committed stroke it came from. */
+  origin: Map<string, string>;
+  changed: Set<string>;
 }
 
-export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, tool, onStroke, onErase, onActivate }: Props) {
+export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, tool, onStroke, onErase, onErasePartial, onActivate }: Props) {
   const staticRef = useRef<HTMLCanvasElement>(null);
   const activeRef = useRef<HTMLCanvasElement>(null);
   const cursorRef = useRef<HTMLDivElement>(null);
@@ -152,6 +163,10 @@ export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, t
       drawnUpTo: 0,
       last: toPage(e),
       erased: new Set(),
+      mode: t.eraserMode === 'object' ? 'object' : 'stroke',
+      work: strokes,
+      origin: new Map(),
+      changed: new Set(),
     };
     active.current = a;
     if (a.tool === 'eraser') {
@@ -167,6 +182,21 @@ export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, t
 
   const eraseAlong = (a: Active, x: number, y: number) => {
     const radius = getState().tools.eraserSize;
+    if (a.mode === 'stroke') {
+      // Clip the working copy along the eraser's path since the last event.
+      const res = eraseFromStrokes(a.work, [{ ax: a.last.x, ay: a.last.y, bx: x, by: y }], radius);
+      a.last = { x, y };
+      if (res.strokes !== a.work) {
+        for (const [id, frags] of res.replaced) {
+          const o = a.origin.get(id) ?? id;
+          a.changed.add(o);
+          for (const f of frags) a.origin.set(f.id, o);
+        }
+        a.work = res.strokes;
+        redrawStatic(a.work, null);
+      }
+      return;
+    }
     const candidates = strokes.filter((s) => !a.erased.has(s.id));
     const hits = strokesHitAlong(candidates, a.last.x, a.last.y, x, y, radius);
     a.last = { x, y };
@@ -206,7 +236,8 @@ export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, t
     if (raf.current) cancelAnimationFrame(raf.current);
     raf.current = 0;
     releaseActiveCanvas();
-    if (a?.tool === 'eraser' && a.erased.size) redrawStatic(strokes, null);
+    // A cancelled gesture erases nothing: show the committed strokes again.
+    if (a?.tool === 'eraser' && (a.erased.size || a.changed.size)) redrawStatic(strokes, null);
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
@@ -217,7 +248,13 @@ export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, t
     if (raf.current) cancelAnimationFrame(raf.current);
     raf.current = 0;
     if (a.tool === 'eraser') {
-      if (a.erased.size) onErase(a.erased);
+      if (a.mode === 'stroke') {
+        if (a.changed.size) {
+          const replacements = new Map<string, InkStroke[]>();
+          for (const o of a.changed) replacements.set(o, a.work.filter((s) => a.origin.get(s.id) === o));
+          onErasePartial(replacements);
+        }
+      } else if (a.erased.size) onErase(a.erased);
       return;
     }
     addPoint(a, e.nativeEvent);

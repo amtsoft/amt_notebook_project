@@ -5,7 +5,8 @@
  */
 import { memo, useCallback } from 'react';
 import { InkLayer } from '../ink/InkLayer';
-import { addStroke, removeObject, removeStrokes, replaceObject } from '../model/notebook';
+import { addStroke, removeObject, removeStrokes, replaceObject, touch } from '../model/notebook';
+import { applyStrokeReplacements } from '../model/erase';
 import type { InkStroke, Page, PageObject } from '../model/types';
 import * as A from '../state/actions';
 import type { Tool } from '../state/store';
@@ -50,6 +51,10 @@ export const PageSurface = memo(function PageSurface(p: Props) {
   );
   const onStroke = useCallback((s: InkStroke) => A.editPage(notebookId, pageId, (pg) => addStroke(pg, s), 'Draw'), [notebookId, pageId]);
   const onErase = useCallback((ids: Set<string>) => A.editPage(notebookId, pageId, (pg) => removeStrokes(pg, ids), 'Erase'), [notebookId, pageId]);
+  const onErasePartial = useCallback(
+    (repl: Map<string, InkStroke[]>) => A.editPage(notebookId, pageId, (pg) => touch({ ...pg, strokes: applyStrokeReplacements(pg.strokes, repl) }), 'Erase'),
+    [notebookId, pageId],
+  );
   const setSel = useCallback((s: ObjectSelection) => onSelection(pageId, s), [onSelection, pageId]);
 
   return (
@@ -104,6 +109,7 @@ export const PageSurface = memo(function PageSurface(p: Props) {
         tool={locked ? null : tool}
         onStroke={onStroke}
         onErase={onErase}
+        onErasePartial={onErasePartial}
         onActivate={onActivate}
       />
     </div>
