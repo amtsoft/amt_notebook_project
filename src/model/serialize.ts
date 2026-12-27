@@ -8,7 +8,8 @@
  *   "notebooks": Notebook[],
  *   "collections": Collection[],
  *   "pdfs": BackupPdf[],         // v2; original PDF files, base64-encoded
- *   "folders": Folder[]          // optional (0.3); notebooks refer to them by folderId
+ *   "folders": Folder[],         // optional (0.3); notebooks refer to them by folderId
+ *   "scope": "library" | "notebooks"   // optional (0.4): a full library backup, or chosen notebooks
  * }
  *
  * Version 1 backups (no "pdfs") are still accepted.
@@ -41,7 +42,15 @@ export interface Backup {
   pdfs: BackupPdf[];
   /** Optional (added in 0.3 without a version change; older readers ignore it). */
   folders: Folder[];
+  /**
+   * 0.4: "library" = Back up all (every notebook, folder and collection, empty
+   * ones included); "notebooks" = an export of chosen notebooks with only the
+   * folders and collections they are in. Absent in older backups.
+   */
+  scope?: BackupScope;
 }
+
+export type BackupScope = 'library' | 'notebooks';
 
 /** PDF ids referenced by page backgrounds in these notebooks. */
 export function referencedPdfIds(notebooks: Notebook[]): Set<string> {
@@ -53,22 +62,36 @@ export function referencedPdfIds(notebooks: Notebook[]): Set<string> {
   return ids;
 }
 
-export function createBackup(notebooks: Notebook[], collections: Collection[], pdfs: PdfFileRecord[] = [], folders: Folder[] = []): Backup {
-  const used = new Set(notebooks.map((n) => n.collectionId).filter(Boolean));
+/**
+ * Build a backup. The scope is explicit: a full library backup keeps every
+ * folder and collection (empty ones too) however many notebooks there are; a
+ * notebook export carries only the collections and folder paths its notebooks use.
+ */
+export function createBackup(
+  notebooks: Notebook[],
+  collections: Collection[],
+  pdfs: PdfFileRecord[] = [],
+  folders: Folder[] = [],
+  scope: BackupScope = 'library',
+): Backup {
   // The notebooks' folders plus their ancestors, so a restore rebuilds the same path.
   const neededFolders = new Map<string, Folder>();
   for (const n of notebooks) for (const f of folderPath(folders, n.folderId ?? null)) neededFolders.set(f.id, f);
+  const usedCollections = new Set<string>();
+  for (const n of notebooks) if (n.collectionId) usedCollections.add(n.collectionId);
+  for (const f of neededFolders.values()) if (f.collectionId) usedCollections.add(f.collectionId);
   const needed = referencedPdfIds(notebooks);
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
+    scope,
     notebooks,
-    collections: collections.filter((c) => used.has(c.id) || notebooks.length !== 1),
+    collections: scope === 'library' ? collections : collections.filter((c) => usedCollections.has(c.id)),
     pdfs: pdfs
       .filter((p) => needed.has(p.id))
       .map((p) => ({ id: p.id, name: p.name, size: p.size, pageCount: p.pageCount, createdAt: p.createdAt, data: arrayBufferToBase64(p.data) })),
-    folders: notebooks.length === 1 ? [...neededFolders.values()] : folders,
+    folders: scope === 'library' ? folders : [...neededFolders.values()],
   };
 }
 
@@ -144,10 +167,11 @@ export function parseBackup(text: string): Backup {
       data: p.data,
     };
   });
-  const folders = (Array.isArray(data.folders) ? data.folders : []).filter(
-    (f): f is Folder => isObj(f) && typeof f.id === 'string' && typeof f.name === 'string' && typeof f.collectionId === 'string',
-  );
-  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: String(data.exportedAt ?? ''), notebooks, collections, pdfs, folders };
+  const folders = (Array.isArray(data.folders) ? data.folders : [])
+    .filter((f): f is Folder => isObj(f) && typeof f.id === 'string' && typeof f.name === 'string' && (f.collectionId == null || typeof f.collectionId === 'string'))
+    .map((f) => ({ ...f, collectionId: f.collectionId ?? null, parentId: f.parentId ?? null }));
+  const scope = data.scope === 'library' || data.scope === 'notebooks' ? data.scope : undefined;
+  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: String(data.exportedAt ?? ''), scope, notebooks, collections, pdfs, folders };
 }
 
 /** Decode the PDFs of a parsed backup, checking each is really a PDF. */
@@ -191,10 +215,9 @@ export function prepareImport(
     }
   }
   // Folders: reuse ones that already exist (same id), add the rest, remapped to the target collections.
+  // A folder whose collection is not available keeps its place in the folder tree, without a collection.
   const existingIds = new Set(existingFolders.map((f) => f.id));
-  const incoming = backup.folders
-    .filter((f) => collectionMap.has(f.collectionId))
-    .map((f) => ({ ...f, collectionId: collectionMap.get(f.collectionId)! }));
+  const incoming = backup.folders.map((f) => ({ ...f, collectionId: f.collectionId ? (collectionMap.get(f.collectionId) ?? null) : null }));
   const allCollectionIds = new Set([...existingCollections.map((c) => c.id), ...newCollections.map((c) => c.id)]);
   const merged = sanitizeFolders([...existingFolders, ...incoming.filter((f) => !existingIds.has(f.id))], allCollectionIds);
   const newFolders = merged.filter((f) => !existingIds.has(f.id));

@@ -4,21 +4,24 @@
  *
  * Drop targets are elements with data attributes:
  *   data-lib-folder="<id>"                      a folder card/row: move *into* it
- *   data-lib-loc="<collectionId>:<folderId|>"   a breadcrumb or sidebar collection: move there
+ *   data-lib-loc="<collectionId|>:<folderId|>"  a breadcrumb or sidebar collection: move there
+ *   data-lib-loc="@folders"                     the Folders root: make a folder top-level (keeps its collection)
  *   data-lib-nb="<id>" data-lib-index="<i>"     a notebook card/row in the current view: reorder
  *
  * Mouse only: on touch, finger drags scroll the library, and every action is
  * also available from "Move to folder…" in the card menus.
  */
 import { useSyncExternalStore } from 'react';
-import { canMoveFolder, type Location } from '../model/folders';
+import { canMoveFolder, isAt, parseLocationKey, type Location } from '../model/folders';
 import * as A from '../state/actions';
 import { getState } from '../state/store';
 
 export type LibDragPayload = { kind: 'notebook' | 'folder'; id: string; label: string };
 
+export const FOLDERS_ROOT_KEY = '@folders';
+
 export type LibDropTarget =
-  | { kind: 'into'; loc: Location; key: string; valid: boolean; reason?: string }
+  | { kind: 'into'; loc: Location; key: string; valid: boolean; reason?: string; /** Hint shown while dragging. */ label?: string; /** Make a folder top-level. */ toTop?: boolean }
   | { kind: 'reorder'; index: number; before: boolean; overId: string };
 
 export interface LibDragState {
@@ -47,11 +50,6 @@ export const useLibDrag = () => useSyncExternalStore((cb) => (subs.add(cb), () =
 let suppressClickUntil = 0;
 export const libDragJustEnded = () => Date.now() < suppressClickUntil;
 
-const parseLoc = (v: string): Location => {
-  const [collectionId, folderId] = v.split(':');
-  return { collectionId, folderId: folderId || null };
-};
-
 function validInto(p: LibDragPayload, loc: Location): { valid: boolean; reason?: string } {
   if (p.kind === 'folder') {
     const err = canMoveFolder(getState().folders, p.id, loc);
@@ -68,12 +66,18 @@ function computeTarget(p: LibDragPayload, x: number, y: number): LibDropTarget |
     const f = getState().folders.find((x) => x.id === folderEl.dataset.libFolder);
     if (!f) return null;
     if (p.kind === 'folder' && p.id === f.id) return null;
-    const loc = { collectionId: f.collectionId, folderId: f.id };
+    const loc = { collectionId: f.collectionId ?? null, folderId: f.id };
     return { kind: 'into', loc, key: `folder:${f.id}`, ...validInto(p, loc) };
   }
   const locEl = el.closest<HTMLElement>('[data-lib-loc]');
+  if (locEl && locEl.dataset.libLoc === FOLDERS_ROOT_KEY) {
+    const key = `loc:${FOLDERS_ROOT_KEY}`;
+    if (p.kind === 'notebook') return { kind: 'into', loc: { collectionId: null, folderId: null }, key, valid: false, reason: 'Drop notebooks into a folder' };
+    const f = getState().folders.find((x) => x.id === p.id);
+    return { kind: 'into', loc: { collectionId: f?.collectionId ?? null, folderId: null }, key, valid: !!f, toTop: true, label: 'Make it a top-level folder' };
+  }
   if (locEl) {
-    const loc = parseLoc(locEl.dataset.libLoc!);
+    const loc = parseLocationKey(locEl.dataset.libLoc!);
     return { kind: 'into', loc, key: `loc:${locEl.dataset.libLoc}`, ...validInto(p, loc) };
   }
   const nbEl = el.closest<HTMLElement>('[data-lib-nb]');
@@ -96,10 +100,11 @@ function drop(d: LibDragState) {
       return;
     }
     if (p.kind === 'notebook') A.moveNotebookTo(p.id, t.loc);
+    else if (t.toTop) A.moveFolderToTop(p.id);
     else A.moveFolder(p.id, t.loc);
   } else if (t.kind === 'reorder' && view.loc && p.kind === 'notebook') {
     const nb = getState().notebooks[p.id];
-    const sameLoc = nb && nb.collectionId === view.loc.collectionId && (nb.folderId ?? null) === view.loc.folderId;
+    const sameLoc = !!nb && isAt(nb, view.loc);
     if (sameLoc) A.reorderNotebook(p.id, view.loc, view.ids, t.index);
     else A.moveNotebookTo(p.id, view.loc, t.index);
   }

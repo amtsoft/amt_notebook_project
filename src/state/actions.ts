@@ -136,13 +136,12 @@ export function createNotebook(opts: NB.NewNotebookOptions & { folderId?: string
   return nb;
 }
 
-/** Put a new notebook at the end of a location (collection root or folder). */
+/** Put a new notebook at the end of a location (a folder, or the top level of a collection or of the library). */
 function placeIn(nb: Notebook, collectionId: string | null, folderId: string | null): Notebook {
-  if (!collectionId) return { ...nb, collectionId: null, folderId: null };
   const s = getState();
-  const folder = folderId ? s.folders.find((f) => f.id === folderId && f.collectionId === collectionId) : undefined;
-  const loc = { collectionId, folderId: folder?.id ?? null };
-  return { ...nb, collectionId, folderId: loc.folderId, sortIndex: F.nextSortIndex(F.notebooksAt(Object.values(s.notebooks), loc)) };
+  const folder = folderId ? s.folders.find((f) => f.id === folderId) : undefined;
+  const loc: F.Location = folder ? { collectionId: folder.collectionId ?? null, folderId: folder.id } : { collectionId: collectionId && s.collections.some((c) => c.id === collectionId) ? collectionId : null, folderId: null };
+  return { ...nb, collectionId: loc.collectionId, folderId: loc.folderId, sortIndex: F.nextSortIndex(F.notebooksAt(Object.values(s.notebooks), loc)) };
 }
 
 export const renameNotebook = (id: string, title: string) =>
@@ -152,20 +151,30 @@ export const toggleFavorite = (id: string) => updateNotebook(id, (n) => ({ ...n,
 
 export const setNotebookCover = (id: string, cover: Notebook['cover']) => updateNotebook(id, (n) => ({ ...n, cover }));
 
+/**
+ * Put a notebook in a collection (or none). A notebook inside a folder is in the
+ * folder's collection, so changing it takes the notebook out of the folder, to
+ * the top level of the chosen collection.
+ */
 export function moveToCollection(id: string, collectionId: string | null) {
-  moveNotebookTo(id, collectionId ? { collectionId, folderId: null } : null);
+  const nb = getState().notebooks[id];
+  if (!nb || (nb.collectionId ?? null) === collectionId) return;
+  moveNotebookTo(id, { collectionId, folderId: null });
 }
 
-/** Human-readable name of a location, e.g. "University / Chinese". */
+/** Human-readable name of a location, e.g. "University / Chinese", "Folders / Loose notes" or "No collection". */
 export function locationName(loc: F.Location | null): string {
   const s = getState();
-  if (!loc) return 'No collection';
-  const col = s.collections.find((c) => c.id === loc.collectionId)?.name ?? 'Collection';
-  return [col, ...F.folderPath(s.folders, loc.folderId).map((f) => f.name)].join(' / ');
+  if (!loc || (!loc.collectionId && !loc.folderId)) return 'No collection';
+  const path = F.folderPath(s.folders, loc.folderId).map((f) => f.name);
+  const colId = loc.folderId ? F.collectionOf(s.folders, loc) : loc.collectionId;
+  const col = colId ? (s.collections.find((c) => c.id === colId)?.name ?? 'Collection') : 'Folders';
+  return [col, ...path].join(' / ');
 }
 
 /**
- * Move a notebook to a collection root or folder (null = no collection).
+ * Move a notebook to a folder or to the top level of a collection (null or
+ * {collectionId: null, folderId: null} = no collection, no folder).
  * `insertAt` places it in the destination's custom order; otherwise it goes last.
  * Open tabs and split views keep working: they refer to the notebook, not its location.
  */
@@ -173,23 +182,24 @@ export function moveNotebookTo(id: string, loc: F.Location | null, insertAt?: nu
   const s = getState();
   const nb = s.notebooks[id];
   if (!nb) return;
-  if (!loc) {
-    updateNotebook(id, (n) => ({ ...n, collectionId: null, folderId: null }), false);
-    if (!quiet) notify('Removed from collection');
-    return;
-  }
-  if (loc.folderId && !s.folders.some((f) => f.id === loc.folderId && f.collectionId === loc.collectionId)) {
+  const target = loc ?? F.ROOT;
+  if (target.folderId && !s.folders.some((f) => f.id === target.folderId)) {
     notify('That folder no longer exists.', 'error');
     return;
   }
-  const here = F.sortNotebooks(F.notebooksAt(Object.values(s.notebooks), loc), 'custom').map((n) => n.id);
+  if (!target.folderId && target.collectionId && !s.collections.some((c) => c.id === target.collectionId)) {
+    notify('That collection no longer exists.', 'error');
+    return;
+  }
+  const dest: F.Location = { collectionId: F.collectionOf(s.folders, target), folderId: target.folderId };
+  const here = F.sortNotebooks(F.notebooksAt(Object.values(s.notebooks), dest), 'custom').map((n) => n.id);
   const order = F.reorder(here, id, insertAt ?? here.length);
   for (const [nid, idx] of order) {
-    if (nid === id) updateNotebook(nid, (n) => ({ ...n, collectionId: loc.collectionId, folderId: loc.folderId, sortIndex: idx }), false);
+    if (nid === id) updateNotebook(nid, (n) => ({ ...n, collectionId: dest.collectionId, folderId: dest.folderId, sortIndex: idx }), false);
     else if (s.notebooks[nid].sortIndex !== idx) updateNotebook(nid, (n) => ({ ...n, sortIndex: idx }), false);
   }
-  const moved = nb.collectionId !== loc.collectionId || (nb.folderId ?? null) !== loc.folderId;
-  if (moved && !quiet) notify(`Moved “${nb.title}” to ${locationName(loc)}`);
+  const moved = !F.isAt(nb, dest);
+  if (moved && !quiet) notify(`Moved “${nb.title}” to ${locationName(dest)}`);
 }
 
 /** Reorder within the current location (switches the library to Custom order). */
@@ -207,7 +217,7 @@ export function reorderNotebook(id: string, loc: F.Location, displayedIds: strin
 /* ------------------------------------------------------------------ folders */
 
 export function createFolder(name: string, at: F.Location): Folder {
-  const f = F.createFolder(name, at);
+  const f = F.createFolder(name, at, getState().folders);
   setState((s) => ({ folders: [...s.folders, f] }));
   markFoldersDirty();
   return f;
@@ -219,6 +229,12 @@ export function renameFolder(id: string, name: string) {
   markFoldersDirty();
 }
 
+function applyFolderResult(prevNotebooks: Record<string, Notebook>, r: { folders: Folder[]; notebooks: Notebook[] }) {
+  setState({ folders: r.folders });
+  markFoldersDirty();
+  for (const n of r.notebooks) if (n !== prevNotebooks[n.id]) updateNotebook(n.id, () => n, false);
+}
+
 export function moveFolder(id: string, to: F.Location): boolean {
   const s = getState();
   const r = F.moveFolder(s.folders, Object.values(s.notebooks), id, to);
@@ -226,10 +242,30 @@ export function moveFolder(id: string, to: F.Location): boolean {
     notify(r.error, 'error');
     return false;
   }
-  setState({ folders: r.value.folders });
-  markFoldersDirty();
-  for (const n of r.value.notebooks) if (n !== s.notebooks[n.id]) updateNotebook(n.id, () => n, false);
-  notify(`Moved folder to ${locationName(to)}`);
+  applyFolderResult(s.notebooks, r.value);
+  notify(`Moved folder to ${to.folderId || to.collectionId ? locationName(to) : 'the top of Folders (no collection)'}`);
+  return true;
+}
+
+/** Make a folder top-level, keeping its collection (dropping it on "Folders"). */
+export function moveFolderToTop(id: string): boolean {
+  const f = getState().folders.find((x) => x.id === id);
+  if (!f) return false;
+  if (!f.parentId) return true;
+  return moveFolder(id, { collectionId: f.collectionId ?? null, folderId: null });
+}
+
+/** Assign a top-level folder (and its contents) to a collection, or remove it from one. */
+export function setFolderCollection(id: string, collectionId: string | null): boolean {
+  const s = getState();
+  const r = F.setFolderCollection(s.folders, Object.values(s.notebooks), id, collectionId);
+  if (!r.ok) {
+    notify(r.error, 'error');
+    return false;
+  }
+  applyFolderResult(s.notebooks, r.value);
+  const name = s.folders.find((f) => f.id === id)?.name ?? 'Folder';
+  notify(collectionId ? `“${name}” and everything in it is now in ${s.collections.find((c) => c.id === collectionId)?.name ?? 'the collection'}` : `“${name}” is no longer in a collection`);
   return true;
 }
 
@@ -239,16 +275,18 @@ export function deleteFolder(id: string) {
   const f = s.folders.find((x) => x.id === id);
   if (!f) return;
   const r = F.deleteFolder(s.folders, Object.values(s.notebooks), id);
-  setState((st) => ({
-    folders: r.folders,
-    library:
-      st.library.section.kind === 'collection' && st.library.section.folderId && F.folderPath(s.folders, st.library.section.folderId).some((x) => x.id === id)
-        ? { ...st.library, section: { kind: 'collection', id: f.collectionId, folderId: f.parentId } }
-        : st.library,
-  }));
+  const inside = (folderId: string | null | undefined) => !!folderId && F.folderPath(s.folders, folderId).some((x) => x.id === id);
+  setState((st) => {
+    const sec = st.library.section;
+    let section = sec;
+    if (sec.kind === 'collection' && inside(sec.folderId)) section = { kind: 'collection', id: sec.id, folderId: f.parentId };
+    if (sec.kind === 'folders' && inside(sec.folderId)) section = { kind: 'folders', folderId: f.parentId };
+    return { folders: r.folders, library: section === sec ? st.library : { ...st.library, section } };
+  });
   markFoldersDirty();
   for (const n of r.notebooks) if (n !== s.notebooks[n.id]) updateNotebook(n.id, () => n, false);
-  notify(`Deleted folder “${f.name}”. ${r.movedNotebooks} notebook(s) and ${r.movedFolders} folder(s) moved to ${locationName({ collectionId: f.collectionId, folderId: f.parentId })}.`);
+  const dest = f.parentId ? locationName({ collectionId: f.collectionId ?? null, folderId: f.parentId }) : f.collectionId ? locationName({ collectionId: f.collectionId, folderId: null }) : 'the top level';
+  notify(`Deleted folder “${f.name}”. ${r.movedNotebooks} notebook(s) and ${r.movedFolders} folder(s) moved to ${dest}.`);
 }
 
 export function trashNotebook(id: string) {
@@ -300,17 +338,18 @@ export function renameCollection(id: string, name: string) {
   markCollectionsDirty();
 }
 
+/** Delete a collection. Its notebooks and folders are kept, where they are, without a collection. */
 export function deleteCollection(id: string) {
-  Object.values(getState().notebooks)
-    .filter((n) => n.collectionId === id)
-    .forEach((n) => updateNotebook(n.id, (x) => ({ ...x, collectionId: null, folderId: null }), false));
-  if (getState().folders.some((f) => f.collectionId === id)) {
-    setState((s) => ({ folders: s.folders.filter((f) => f.collectionId !== id) }));
+  const s = getState();
+  const r = F.detachCollection(s.folders, Object.values(s.notebooks), id);
+  if (s.folders.some((f) => f.collectionId === id)) {
+    setState({ folders: r.folders });
     markFoldersDirty();
   }
-  setState((s) => ({
-    collections: s.collections.filter((c) => c.id !== id),
-    library: s.library.section.kind === 'collection' && s.library.section.id === id ? { ...s.library, section: { kind: 'all' } } : s.library,
+  for (const n of r.notebooks) if (n !== s.notebooks[n.id]) updateNotebook(n.id, () => n, false);
+  setState((st) => ({
+    collections: st.collections.filter((c) => c.id !== id),
+    library: st.library.section.kind === 'collection' && st.library.section.id === id ? { ...st.library, section: { kind: 'all' } } : st.library,
   }));
   markCollectionsDirty();
 }
@@ -546,21 +585,40 @@ function download(filename: string, text: string) {
 
 const safeName = (s: string) => s.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().replace(/\s+/g, '-') || 'notebook';
 
-export async function exportNotebooks(ids?: string[]) {
-  flushCellEdits();
-  const s = getState();
-  const list = ids ? ids.map((id) => s.notebooks[id]).filter(Boolean) : Object.values(s.notebooks).filter((n) => !n.deletedAt);
+async function collectPdfs(list: Notebook[]): Promise<PdfFileRecord[]> {
   const pdfs: PdfFileRecord[] = [];
   for (const pdfId of referencedPdfIds(list)) {
     const rec = await getPdfRecord(pdfId);
     if (rec) pdfs.push(rec);
     else notify('One PDF file could not be found and was left out of the backup; its annotations are included.', 'error');
   }
-  const backup = createBackup(list, s.collections, pdfs, s.folders);
+  return pdfs;
+}
+
+/** Export chosen notebooks (with the folders and collections they are in). */
+export async function exportNotebooks(ids: string[]) {
+  flushCellEdits();
+  const s = getState();
+  const list = ids.map((id) => s.notebooks[id]).filter(Boolean);
+  if (!list.length) return;
+  const backup = createBackup(list, s.collections, await collectPdfs(list), s.folders, 'notebooks');
   const date = new Date().toISOString().slice(0, 10);
-  const name = list.length === 1 && ids ? `${safeName(list[0].title)}-${date}.notebook.json` : `notebook-backup-${date}.json`;
+  const name = list.length === 1 ? `${safeName(list[0].title)}-${date}.notebook.json` : `notebooks-${date}.json`;
   download(name, serializeBackup(backup));
   notify(list.length === 1 ? `Exported “${list[0].title}”` : `Exported ${list.length} notebooks`);
+}
+
+/**
+ * Back up the whole library: every notebook outside the Trash, and every
+ * folder and collection, including empty ones.
+ */
+export async function exportLibrary() {
+  flushCellEdits();
+  const s = getState();
+  const list = Object.values(s.notebooks).filter((n) => !n.deletedAt);
+  const backup = createBackup(list, s.collections, await collectPdfs(list), s.folders, 'library');
+  download(`notebook-library-backup-${new Date().toISOString().slice(0, 10)}.json`, serializeBackup(backup));
+  notify(`Backed up the library: ${list.length} notebook${list.length === 1 ? '' : 's'}, ${s.folders.length} folder${s.folders.length === 1 ? '' : 's'}, ${s.collections.length} collection${s.collections.length === 1 ? '' : 's'}`);
 }
 
 export async function importBackupText(text: string): Promise<number> {
@@ -585,8 +643,10 @@ export async function importBackupText(text: string): Promise<number> {
     notebooks.forEach((n) => putNotebook(n, false));
     await flush();
     files.forEach((f) => void ensurePdfText(f.id, f.name));
-    if (missing.length) notify(`Imported ${notebooks.length} notebook(s). ${missing.length} PDF file(s) were not in the backup, so those pages show annotations only.`, 'error');
-    else notify(`Imported ${notebooks.length} notebook${notebooks.length === 1 ? '' : 's'}${files.length ? ` and ${files.length} PDF${files.length === 1 ? '' : 's'}` : ''}`);
+    const what = `${notebooks.length} notebook${notebooks.length === 1 ? '' : 's'}${folders.length ? `, ${folders.length} folder${folders.length === 1 ? '' : 's'}` : ''}${collections.length ? `, ${collections.length} collection${collections.length === 1 ? '' : 's'}` : ''}`;
+    const verb = backup.scope === 'library' ? 'Restored library backup:' : 'Imported';
+    if (missing.length) notify(`${verb} ${what}. ${missing.length} PDF file(s) were not in the backup, so those pages show annotations only.`, 'error');
+    else notify(`${verb} ${what}${files.length ? ` and ${files.length} PDF${files.length === 1 ? '' : 's'}` : ''}`);
     return notebooks.length;
   } catch (e) {
     notify(e instanceof ImportError || e instanceof StorageFullError ? e.message : `Import failed: ${(e as Error).message}`, 'error');

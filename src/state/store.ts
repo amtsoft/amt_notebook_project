@@ -33,7 +33,9 @@ export type LibrarySection =
   | { kind: 'favorites' }
   | { kind: 'recent' }
   | { kind: 'trash' }
-  | { kind: 'collection'; id: string; /** Folder being viewed inside the collection (0.3). */ folderId?: string | null };
+  | { kind: 'collection'; id: string; /** Folder being viewed inside the collection (0.3). */ folderId?: string | null }
+  /** The Folders section: every folder, whatever its collection (0.4). */
+  | { kind: 'folders'; folderId?: string | null };
 
 export type SortKey = 'custom' | 'modified' | 'created' | 'title' | 'opened';
 

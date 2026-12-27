@@ -3,11 +3,11 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import * as F from '../model/folders';
 import type { Folder } from '../model/types';
 import * as A from '../state/actions';
-import { getState, useApp } from '../state/store';
+import { getState, useApp, type LibrarySection } from '../state/store';
 import { confirmDialog, Dialog, promptText } from '../ui/dialogs';
-import { Icon } from '../ui/Icon';
+import { Icon, type IconName } from '../ui/Icon';
 import { longPress, openMenu, openMenuAt, type MenuItem } from '../ui/menu';
-import { beginLibDrag, libDragJustEnded, useLibDrag } from './libDnd';
+import { beginLibDrag, FOLDERS_ROOT_KEY, libDragJustEnded, useLibDrag } from './libDnd';
 
 /* ---------------------------------------------------- location picker */
 
@@ -23,28 +23,32 @@ interface PickerProps {
   onClose: () => void;
 }
 
+/**
+ * Choose a location: "No collection" (the library's top level) and every
+ * collection, each with its folder tree. Folders without a collection are
+ * listed under "No collection".
+ */
 export function LocationPicker({ title, okLabel, initial, withName, excludeFolder, onDone, onClose }: PickerProps) {
   const collections = useApp((s) => s.collections);
   const folders = useApp((s) => s.folders);
-  const [loc, setLoc] = useState<F.Location | null>(initial ?? (collections[0] ? { collectionId: collections[0].id, folderId: null } : null));
+  const [loc, setLoc] = useState<F.Location>(initial ?? F.ROOT);
   const [name, setName] = useState('');
   const blocked = useMemo(() => (excludeFolder ? F.subtreeIds(folders, excludeFolder) : new Set<string>()), [folders, excludeFolder]);
 
-  const key = (l: F.Location) => `${l.collectionId}:${l.folderId ?? ''}`;
-  const row = (l: F.Location, label: string, depth: number, isFolder: boolean, disabled = false) => (
-    <label key={key(l)} className={`picker-row${disabled ? ' disabled' : ''}`} style={{ paddingLeft: 8 + depth * 18 }}>
-      <input type="radio" name="loc" disabled={disabled} checked={!!loc && key(loc) === key(l)} onChange={() => setLoc(l)} />
-      <Icon name={isFolder ? 'folder' : 'books'} size={14} />
+  const row = (l: F.Location, label: string, depth: number, icon: IconName, disabled = false) => (
+    <label key={F.locationKey(l)} className={`picker-row${disabled ? ' disabled' : ''}`} style={{ paddingLeft: 8 + depth * 18 }}>
+      <input type="radio" name="loc" aria-label={label} disabled={disabled} checked={F.sameLocation(loc, l)} onChange={() => setLoc(l)} />
+      <Icon name={icon} size={14} />
       <span>{label}</span>
     </label>
   );
-  const renderFolders = (collectionId: string, parentId: string | null, depth: number): JSX.Element[] =>
+  const renderFolders = (collectionId: string | null, parentId: string | null, depth: number): JSX.Element[] =>
     F.childFolders(folders, { collectionId, folderId: parentId }).flatMap((f) => [
-      row({ collectionId, folderId: f.id }, f.name, depth, true, blocked.has(f.id)),
-      ...(blocked.has(f.id) ? [] : renderFolders(collectionId, f.id, depth + 1)),
+      row({ collectionId: f.collectionId ?? null, folderId: f.id }, f.name, depth, 'folder', blocked.has(f.id)),
+      ...(blocked.has(f.id) ? [] : renderFolders(f.collectionId ?? null, f.id, depth + 1)),
     ]);
 
-  const canOk = !!loc && (!withName || name.trim().length > 0);
+  const canOk = !withName || name.trim().length > 0;
   return (
     <Dialog
       title={title}
@@ -53,25 +57,24 @@ export function LocationPicker({ title, okLabel, initial, withName, excludeFolde
       footer={
         <>
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={!canOk} onClick={() => loc && onDone(loc, name)}>{okLabel}</button>
+          <button className="btn primary" disabled={!canOk} onClick={() => onDone(loc, name)}>{okLabel}</button>
         </>
       }
     >
       {withName && (
         <label className="field">
           <span>Folder name</span>
-          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && canOk && loc && onDone(loc, name)} />
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && canOk && onDone(loc, name)} />
         </label>
       )}
       <div className="field">
         <span>Location</span>
-        {collections.length === 0 ? (
-          <p className="muted small">Create a collection first (the folder icon next to “Collections” in the sidebar). Folders live inside collections.</p>
-        ) : (
-          <div className="picker" role="radiogroup" aria-label="Location">
-            {collections.flatMap((c) => [row({ collectionId: c.id, folderId: null }, c.name, 0, false), ...renderFolders(c.id, null, 1)])}
-          </div>
-        )}
+        <div className="picker" role="radiogroup" aria-label="Location">
+          {row(F.ROOT, 'No collection', 0, 'books')}
+          {renderFolders(null, null, 1)}
+          {collections.flatMap((c) => [row({ collectionId: c.id, folderId: null }, c.name, 0, 'books'), ...renderFolders(c.id, null, 1)])}
+        </div>
+        <p className="muted small">Folders inside another folder are in the same collection as that folder.</p>
       </div>
     </Dialog>
   );
@@ -110,7 +113,7 @@ export function FolderDialogs() {
         onDone={(loc, name) => {
           close();
           const f = A.createFolder(name, loc);
-          A.notify(`Created folder “${f.name}” in ${A.locationName(loc)}`);
+          A.notify(`Created folder “${f.name}”${loc.folderId || loc.collectionId ? ` in ${A.locationName(loc)}` : ''}`);
         }}
       />
     );
@@ -137,7 +140,7 @@ export function FolderDialogs() {
     <LocationPicker
       title={`Move folder “${f.name}”`}
       okLabel="Move here"
-      initial={{ collectionId: f.collectionId, folderId: f.parentId }}
+      initial={{ collectionId: f.collectionId ?? null, folderId: f.parentId }}
       excludeFolder={f.id}
       onClose={close}
       onDone={(loc) => {
@@ -149,9 +152,46 @@ export function FolderDialogs() {
 
 /* ---------------------------------------------------- folder menu, card, row */
 
+/**
+ * Open a folder. Inside a collection view it stays in that collection's view
+ * (breadcrumbs start at the collection); elsewhere it opens in Folders.
+ */
+export function openFolder(f: Folder) {
+  const sec = getState().library.section;
+  const section: LibrarySection = sec.kind === 'collection' && sec.id === f.collectionId ? { kind: 'collection', id: sec.id, folderId: f.id } : { kind: 'folders', folderId: f.id };
+  A.setLibrary({ section, query: '' });
+}
+
+/** Where a folder sits, for flat lists: "University / Week 1", "Folders" or "No collection". */
+export function folderLocationLabel(f: Folder): string {
+  if (f.parentId) return A.locationName({ collectionId: f.collectionId ?? null, folderId: f.parentId });
+  return f.collectionId ? A.locationName({ collectionId: f.collectionId, folderId: null }) : 'Folders · no collection';
+}
+
 export function folderMenu(f: Folder): MenuItem[] {
+  const s = getState();
+  const parent = f.parentId ? s.folders.find((x) => x.id === f.parentId) : undefined;
+  const collectionItem: MenuItem = parent
+    ? { label: `Collection: same as “${parent.name}”`, icon: 'books', disabled: true }
+    : {
+        label: 'Collection',
+        icon: 'books',
+        submenu: [
+          { label: 'No collection', checked: !f.collectionId, onSelect: () => A.setFolderCollection(f.id, null) },
+          ...s.collections.map((c) => ({ label: c.name, checked: f.collectionId === c.id, onSelect: () => A.setFolderCollection(f.id, c.id) })),
+          'separator' as const,
+          {
+            label: 'New collection…',
+            icon: 'folderPlus' as IconName,
+            onSelect: async () => {
+              const n = await promptText('New collection', 'Name', '', 'Create');
+              if (n) A.setFolderCollection(f.id, A.createCollection(n).id);
+            },
+          },
+        ],
+      };
   return [
-    { label: 'Open', icon: 'folder', onSelect: () => A.setLibrary({ section: { kind: 'collection', id: f.collectionId, folderId: f.id } }) },
+    { label: 'Open', icon: 'folder', onSelect: () => openFolder(f) },
     {
       label: 'Rename folder…',
       onSelect: async () => {
@@ -160,19 +200,20 @@ export function folderMenu(f: Folder): MenuItem[] {
       },
     },
     { label: 'Move folder…', icon: 'folder', onSelect: () => requestMoveFolder(f.id) },
+    collectionItem,
     'separator',
     {
       label: 'Delete folder…',
       icon: 'trash',
       danger: true,
       onSelect: async () => {
-        const s = getState();
-        const nbs = Object.values(s.notebooks).filter((n) => n.folderId === f.id).length;
-        const subs = s.folders.filter((x) => x.parentId === f.id).length;
-        const dest = A.locationName({ collectionId: f.collectionId, folderId: f.parentId });
+        const st = getState();
+        const nbs = Object.values(st.notebooks).filter((n) => n.folderId === f.id).length;
+        const subCount = st.folders.filter((x) => x.parentId === f.id).length;
+        const dest = f.parentId || f.collectionId ? A.locationName({ collectionId: f.collectionId ?? null, folderId: f.parentId }) : 'the top level';
         const ok = await confirmDialog(
           'Delete folder?',
-          `“${f.name}” will be removed. Nothing inside it is deleted: its ${nbs} notebook(s) and ${subs} folder(s) (with everything in them) move to ${dest}.`,
+          `“${f.name}” will be removed. Nothing inside it is deleted: its ${nbs} notebook(s) and ${subCount} folder(s) (with everything in them) move to ${dest}.`,
           'Delete folder',
           true,
         );
@@ -196,12 +237,20 @@ function useFolderDrop(f: Folder) {
   return { over, invalid: over && t?.kind === 'into' && !t.valid, dragging: drag?.payload.kind === 'folder' && drag.payload.id === f.id };
 }
 
-export function FolderCard({ f }: { f: Folder }) {
+interface FolderItemProps {
+  f: Folder;
+  /** Show where the folder is (flat lists such as Documents and search results). */
+  showPath?: boolean;
+}
+
+export function FolderCard({ f, showPath }: FolderItemProps) {
   useApp((s) => s.notebooks); // live counts
+  useApp((s) => s.folders);
   const col = useApp((s) => s.collections.find((c) => c.id === f.collectionId));
   const { over, invalid, dragging } = useFolderDrop(f);
   const lp = longPress((x, y) => openMenu(x, y, folderMenu(f)));
-  const open = () => !libDragJustEnded() && A.setLibrary({ section: { kind: 'collection', id: f.collectionId, folderId: f.id } });
+  const open = () => !libDragJustEnded() && openFolder(f);
+  const where = showPath ? folderLocationLabel(f) : null;
   return (
     <li
       className={`folder-card cover-${col?.color ?? 'lavender'}${over ? (invalid ? ' drop-invalid' : ' drop-over') : ''}${dragging ? ' dragging' : ''}`}
@@ -228,8 +277,13 @@ export function FolderCard({ f }: { f: Folder }) {
       </button>
       <div className="nb-meta">
         <div className="nb-meta-text">
-          <div className="nb-title" title={f.name}>{f.name}</div>
-          <div className="nb-date">{folderCounts(f)}</div>
+          <div className="nb-title" title={f.name}>
+            <span className="kind-tag">Folder</span> {f.name}
+          </div>
+          <div className="nb-date">
+            {folderCounts(f)}
+            {where && <span className={`badge cover-${col?.color ?? 'lavender'}`} title={where}>{where}</span>}
+          </div>
         </div>
         <button className="btn icon flat" aria-label={`Options for folder ${f.name}`} onClick={(e) => openMenuAt(e.currentTarget, folderMenu(f))}>
           <Icon name="more" />
@@ -239,11 +293,12 @@ export function FolderCard({ f }: { f: Folder }) {
   );
 }
 
-export function FolderRow({ f }: { f: Folder }) {
+export function FolderRow({ f, showPath }: FolderItemProps) {
   useApp((s) => s.notebooks);
+  useApp((s) => s.folders);
   const { over, invalid, dragging } = useFolderDrop(f);
   const lp = longPress((x, y) => openMenu(x, y, folderMenu(f)));
-  const open = () => !libDragJustEnded() && A.setLibrary({ section: { kind: 'collection', id: f.collectionId, folderId: f.id } });
+  const open = () => !libDragJustEnded() && openFolder(f);
   return (
     <tr
       className={`nb-row folder-row${over ? (invalid ? ' drop-invalid' : ' drop-over') : ''}${dragging ? ' dragging' : ''}`}
@@ -266,7 +321,7 @@ export function FolderRow({ f }: { f: Folder }) {
           <span className="row-title">{f.name}</span>
         </button>
       </td>
-      <td className="muted">Folder</td>
+      <td className="muted">{showPath ? `Folder · ${folderLocationLabel(f)}` : 'Folder'}</td>
       <td className="muted">{folderCounts(f)}</td>
       <td className="muted">—</td>
       <td className="row-actions">
@@ -282,16 +337,32 @@ export function FolderRow({ f }: { f: Folder }) {
 
 /* ---------------------------------------------------- breadcrumbs */
 
-export function Breadcrumbs({ collectionId, folderId }: { collectionId: string; folderId: string | null }) {
-  const collection = useApp((s) => s.collections.find((c) => c.id === collectionId));
+interface CrumbsProps {
+  /** Which view the path starts from. */
+  root: { kind: 'collection'; collectionId: string } | { kind: 'folders' };
+  folderId: string | null;
+}
+
+/** "Collections / University / Week 1" or "Folders / Week 1", with an Up button. Every crumb is a drop target. */
+export function Breadcrumbs({ root, folderId }: CrumbsProps) {
+  const collections = useApp((s) => s.collections);
   const folders = useApp((s) => s.folders);
   const drag = useLibDrag();
   const path = F.folderPath(folders, folderId);
-  const crumbs: { label: string; loc: F.Location }[] = [
-    { label: collection?.name ?? 'Collection', loc: { collectionId, folderId: null } },
-    ...path.map((f) => ({ label: f.name, loc: { collectionId, folderId: f.id } })),
-  ];
-  const parent = crumbs.length > 1 ? crumbs[crumbs.length - 2].loc : null;
+  type Crumb = { label: string; section: LibrarySection; dropKey: string };
+  const crumbs: Crumb[] =
+    root.kind === 'collection'
+      ? [
+          { label: collections.find((c) => c.id === root.collectionId)?.name ?? 'Collection', section: { kind: 'collection', id: root.collectionId, folderId: null }, dropKey: F.locationKey({ collectionId: root.collectionId, folderId: null }) },
+          ...path.map((f) => ({ label: f.name, section: { kind: 'collection', id: root.collectionId, folderId: f.id } as LibrarySection, dropKey: F.locationKey({ collectionId: f.collectionId ?? null, folderId: f.id }) })),
+        ]
+      : [
+          { label: 'Folders', section: { kind: 'folders', folderId: null }, dropKey: FOLDERS_ROOT_KEY },
+          ...path.map((f) => ({ label: f.name, section: { kind: 'folders', folderId: f.id } as LibrarySection, dropKey: F.locationKey({ collectionId: f.collectionId ?? null, folderId: f.id }) })),
+        ];
+  const parent = crumbs.length > 1 ? crumbs[crumbs.length - 2] : null;
+  const current = path[path.length - 1];
+  const col = root.kind === 'folders' && current?.collectionId ? collections.find((c) => c.id === current.collectionId) : undefined;
   return (
     <nav className="breadcrumbs" aria-label="Folder path">
       <button
@@ -299,30 +370,30 @@ export function Breadcrumbs({ collectionId, folderId }: { collectionId: string; 
         aria-label="Up to parent folder"
         title="Up to parent folder"
         disabled={!parent}
-        onClick={() => parent && A.setLibrary({ section: { kind: 'collection', id: parent.collectionId, folderId: parent.folderId } })}
+        onClick={() => parent && A.setLibrary({ section: parent.section })}
       >
         <Icon name="arrowUp" />
       </button>
-      <span className="crumb-root">Collections</span>
+      {root.kind === 'collection' && <span className="crumb-root">Collections</span>}
       {crumbs.map((c, i) => {
-        const key = `${c.loc.collectionId}:${c.loc.folderId ?? ''}`;
         const t = drag?.target;
-        const over = t?.kind === 'into' && t.key === `loc:${key}`;
+        const over = t?.kind === 'into' && t.key === `loc:${c.dropKey}`;
         const last = i === crumbs.length - 1;
         return (
-          <span key={key} className="crumb-wrap">
-            <span className="crumb-sep" aria-hidden="true">/</span>
+          <span key={c.dropKey} className="crumb-wrap">
+            {(i > 0 || root.kind === 'collection') && <span className="crumb-sep" aria-hidden="true">/</span>}
             <button
               className={`crumb${last ? ' current' : ''}${over ? (t?.kind === 'into' && !t.valid ? ' drop-invalid' : ' drop-over') : ''}`}
-              data-lib-loc={key}
+              data-lib-loc={c.dropKey}
               aria-current={last ? 'page' : undefined}
-              onClick={() => A.setLibrary({ section: { kind: 'collection', id: c.loc.collectionId, folderId: c.loc.folderId } })}
+              onClick={() => A.setLibrary({ section: c.section })}
             >
               {c.label}
             </button>
           </span>
         );
       })}
+      {col && <span className={`badge cover-${col.color} crumb-collection`} title="This folder's collection">{col.name}</span>}
     </nav>
   );
 }
@@ -337,7 +408,7 @@ export function LibDragLayer() {
     ? 'Drop on a folder, a breadcrumb or between notebooks'
     : t.kind === 'into'
       ? t.valid
-        ? `Move to ${A.locationName(t.loc)}`
+        ? t.label ?? `Move to ${A.locationName(t.loc)}`
         : (t.reason ?? 'Cannot move here')
       : 'Place here (custom order)';
   return (

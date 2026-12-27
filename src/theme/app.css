@@ -591,3 +591,11 @@ kbd {
 .snap-more { width: 18px !important; }
 .eraser-mode { padding: 0 8px; }
 .table-bar .icon-menu { padding: 0 4px; gap: 1px; }
+
+/* ================================================================ library 0.4 */
+.kind-tag {
+  display: inline-block; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--text-muted, #6b6880); background: rgba(91, 73, 214, 0.08); border-radius: 4px; padding: 1px 5px; margin-right: 4px; vertical-align: 1px;
+}
+.badge.cover-none { background: rgba(0, 0, 0, 0.05); color: var(--text-muted, #6b6880); }
+.crumb-collection { margin-left: 8px; }

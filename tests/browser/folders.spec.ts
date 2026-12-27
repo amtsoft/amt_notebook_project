@@ -23,7 +23,9 @@ async function boot(page: Page) {
   return errors;
 }
 
-const st = (page: Page) => page.evaluate(() => { const s = (window as any).__notebook.getState(); return { folders: s.folders, notebooks: s.notebooks, library: s.library }; });
+const st = (page: Page) => page.evaluate(() => { const s = (window as any).__notebook.getState(); return { folders: s.folders, notebooks: s.notebooks, library: s.library, collections: s.collections }; });
+/** Read a downloaded file (Node's fs, reached without @types/node). */
+const readText = async (path: string): Promise<string> => (await (Function('return import("fs")')() as Promise<any>)).readFileSync(path, 'utf8');
 const nbByTitle = async (page: Page, title: string) => Object.values((await st(page)).notebooks).find((n: any) => n.title === title) as any;
 const card = (page: Page, title: string) => page.locator('[data-lib-nb]').filter({ has: page.getByRole('button', { name: `Open ${title}`, exact: true }) });
 const folderCard = (page: Page, name: string) => page.locator('[data-lib-folder]').filter({ has: page.getByRole('button', { name: `Open folder ${name}`, exact: true }) });
@@ -181,6 +183,145 @@ test.describe('library folders', () => {
 
     await page.evaluate(() => (window as any).__notebook.setLibrary({ section: { kind: 'collection', id: 'col_university' }, layout: 'list' }));
     await expect(page.locator('.library [data-lib-folder]').filter({ hasText: 'Slides' })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe('library refinements (0.4)', () => {
+  test('Folders tab: folders without a collection, nesting, dragging between folders, assigning a collection later', async ({ page }) => {
+    const errors = await boot(page);
+    await page.locator('.library-sidebar .nav-item', { hasText: 'Folders' }).click();
+    await expect(page.locator('.library-header h1')).toContainText('Folders');
+    // New folder from Folders defaults to "No collection"
+    await page.getByRole('button', { name: 'New folder' }).click();
+    await expect(page.locator('.dialog .picker input[aria-label="No collection"]')).toBeChecked();
+    await page.locator('.dialog input').first().fill('Loose');
+    await page.locator('.dialog button', { hasText: 'Create folder' }).click();
+    await page.getByRole('button', { name: 'New folder' }).click();
+    await page.locator('.dialog input').first().fill('Other');
+    await page.locator('.dialog button', { hasText: 'Create folder' }).click();
+    const loose = (await st(page)).folders.find((f: any) => f.name === 'Loose');
+    expect(loose.collectionId).toBeNull();
+
+    // Documents shows folders and notebooks, each marked and with its location
+    await page.locator('.library-sidebar .nav-item', { hasText: 'Documents' }).click();
+    await expect(folderCard(page, 'Loose')).toContainText('Folder');
+    await expect(folderCard(page, 'Loose')).toContainText('no collection');
+    await expect(card(page, 'Research')).toContainText('Projects');
+
+    // Drag a notebook (from another collection) into the unfiled folder, then into another folder
+    await drag(page, card(page, 'Alpha'), folderCard(page, 'Loose'));
+    let alpha = await nbByTitle(page, 'Alpha');
+    expect(alpha).toMatchObject({ folderId: loose.id, collectionId: null });
+    await page.locator('.library-sidebar .nav-item', { hasText: 'Folders' }).click();
+    await folderCard(page, 'Loose').getByRole('button', { name: 'Open folder Loose' }).click();
+    await expect(crumbs(page)).toContainText('Folders');
+    await newFolder(page, 'Inner');
+    await drag(page, card(page, 'Alpha'), folderCard(page, 'Inner'));
+    const inner = (await st(page)).folders.find((f: any) => f.name === 'Inner');
+    expect((await nbByTitle(page, 'Alpha')).folderId).toBe(inner.id);
+    // dragging a folder into its own sub-folder is refused
+    await crumbs(page).getByRole('button', { name: 'Folders', exact: true }).click();
+    await folderCard(page, 'Loose').getByRole('button', { name: 'Open folder Loose' }).click();
+    await crumbs(page).getByRole('button', { name: 'Up to parent folder' }).click();
+    await expect(folderCard(page, 'Loose')).toBeVisible();
+
+    // Assign the top-level folder to a collection later: everything inside follows
+    await page.getByRole('button', { name: 'Options for folder Loose' }).click();
+    await page.locator('.menu-item', { hasText: /^Collection/ }).hover();
+    await page.locator('.menu-item', { hasText: 'Personal' }).click();
+    const s = await st(page);
+    expect(s.folders.find((f: any) => f.name === 'Loose').collectionId).toBe('col_personal');
+    expect(s.folders.find((f: any) => f.name === 'Inner').collectionId).toBe('col_personal');
+    expect((await nbByTitle(page, 'Alpha')).collectionId).toBe('col_personal');
+    // The collection now shows it; University no longer counts Alpha
+    await page.locator('.library-sidebar [data-lib-loc="col_personal:"]').click();
+    await expect(folderCard(page, 'Loose')).toBeVisible();
+    await expect(folderCard(page, 'Other')).toHaveCount(0);
+    await page.locator('.library-sidebar [data-lib-loc="col_university:"]').click();
+    await expect(card(page, 'Alpha')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('search follows the section: Documents finds folders, collections and folders limit title and content matches', async ({ page }) => {
+    const errors = await boot(page);
+    await newFolder(page, 'Seminar notes'); // inside University
+    await page.evaluate(() => (window as any).__notebook.setLibrary({ section: { kind: 'all' }, query: 'seminar' }));
+    await expect(folderCard(page, 'Seminar notes')).toBeVisible();
+    // "Multitasking" is text inside Research (Projects)
+    await page.evaluate(() => (window as any).__notebook.setLibrary({ section: { kind: 'all' }, query: 'Multitasking' }));
+    await expect(page.locator('.content-hits')).toContainText('Research');
+    await page.evaluate(() => (window as any).__notebook.setLibrary({ section: { kind: 'collection', id: 'col_university' }, query: 'Multitasking' }));
+    await expect(page.locator('.content-hits')).toHaveCount(0);
+    await page.evaluate(() => (window as any).__notebook.setLibrary({ section: { kind: 'collection', id: 'col_projects' }, query: 'Multitasking' }));
+    await expect(page.locator('.content-hits')).toContainText('Research');
+    // Folder scope: move Research into a folder, then search from that folder and from a sibling
+    await page.evaluate(() => (window as any).__notebook.setLibrary({ section: { kind: 'collection', id: 'col_projects' }, query: '' }));
+    await newFolder(page, 'Thesis');
+    await newFolder(page, 'Admin');
+    await drag(page, card(page, 'Research'), folderCard(page, 'Thesis'));
+    const ids = (await st(page)).folders.reduce((m: any, f: any) => ({ ...m, [f.name]: f.id }), {});
+    await page.evaluate((id) => (window as any).__notebook.setLibrary({ section: { kind: 'folders', folderId: id }, query: 'Multitasking' }), ids.Thesis);
+    await expect(page.locator('.content-hits')).toContainText('Research');
+    await expect(page.locator('.search-scope')).toContainText('Thesis');
+    await page.evaluate((id) => (window as any).__notebook.setLibrary({ section: { kind: 'folders', folderId: id }, query: 'Multitasking' }), ids.Admin);
+    await expect(page.locator('.content-hits')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('Back up all with exactly one notebook and several empty folders restores everything in a fresh browser', async ({ page, browser }) => {
+    const errors = await boot(page);
+    // Make the library: one notebook (Alpha, in a folder, custom position 0), plus empty folders and an empty collection
+    for (const t of ['Beta', 'Gamma', 'Reading Notes']) {
+      await page.getByRole('button', { name: `Options for ${t}` }).click();
+      await page.locator('.menu-item', { hasText: 'Move to Trash' }).click();
+    }
+    await page.evaluate(() => (window as any).__notebook.setLibrary({ section: { kind: 'all' } }));
+    for (const t of ['Weekly Planner', 'Research']) {
+      await page.getByRole('button', { name: `Options for ${t}` }).click();
+      await page.locator('.menu-item', { hasText: 'Move to Trash' }).click();
+    }
+    await page.evaluate(() => (window as any).__notebook.setLibrary({ section: { kind: 'folders', folderId: null } }));
+    for (const n of ['Empty one', 'Empty two', 'Has Alpha']) await newFolder(page, n);
+    await folderCard(page, 'Empty one').getByRole('button', { name: 'Open folder Empty one' }).click();
+    await newFolder(page, 'Empty nested');
+    await page.getByRole('button', { name: 'New collection' }).click();
+    await page.locator('.dialog input').first().fill('Unused collection');
+    await page.keyboard.press('Enter');
+    const alphaId = (await nbByTitle(page, 'Alpha')).id;
+    await page.evaluate(() => (window as any).__notebook.setLibrary({ section: { kind: 'all' } }));
+    await drag(page, card(page, 'Alpha'), folderCard(page, 'Has Alpha'));
+    const before = await st(page);
+    expect(Object.values(before.notebooks).filter((n: any) => !n.deletedAt)).toHaveLength(1);
+
+    const dl = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Back up all' }).click();
+    const file = await (await dl).path();
+    // Read the downloaded file through the browser (this project has no Node type definitions).
+    const data = await page.evaluate(async (text) => JSON.parse(text), await readText(file));
+    expect(data.scope).toBe('library');
+    expect(data.notebooks).toHaveLength(1);
+    expect(data.folders.map((f: any) => f.name).sort()).toEqual(['Empty nested', 'Empty one', 'Empty two', 'Has Alpha']);
+    expect(data.collections.map((c: any) => c.name)).toContain('Unused collection');
+
+    // Restore in a fresh browser profile
+    const ctx = await browser.newContext();
+    const p2 = await ctx.newPage();
+    await p2.goto('/');
+    await p2.waitForFunction(() => (window as any).__notebook?.getState().ready);
+    if (await p2.locator('.toolbar .btn[title="Back to library"]').count()) await p2.locator('.toolbar .btn[title="Back to library"]').click();
+    const chooser = p2.waitForEvent('filechooser');
+    await p2.locator('.btn[title="Import a PDF or a notebook backup"]').click();
+    await p2.locator('.menu-item', { hasText: 'Restore notebook backup' }).click();
+    await (await chooser).setFiles(file);
+    await expect(p2.locator('.toast')).toContainText('Restored library backup');
+    const after = await st(p2);
+    const f = (n: string) => after.folders.find((x: any) => x.name === n);
+    expect(f('Empty nested').parentId).toBe(f('Empty one').id);
+    expect(f('Empty two')).toBeTruthy();
+    expect(after.collections.map((c: any) => c.name)).toContain('Unused collection');
+    expect(after.notebooks[alphaId]).toMatchObject({ folderId: f('Has Alpha').id, collectionId: before.notebooks[alphaId].collectionId, sortIndex: before.notebooks[alphaId].sortIndex });
+    await ctx.close();
     expect(errors).toEqual([]);
   });
 });

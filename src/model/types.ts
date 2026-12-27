@@ -190,8 +190,12 @@ export interface PdfFileRecord {
 export interface Folder {
   id: Id;
   name: string;
-  collectionId: Id;
-  /** Parent folder, or null for the collection's root. */
+  /**
+   * Collection, or null for none (0.4). A sub-folder always has its top-level
+   * folder's collection.
+   */
+  collectionId: Id | null;
+  /** Parent folder, or null for a top-level folder. */
   parentId: Id | null;
   createdAt: Timestamp;
 }
