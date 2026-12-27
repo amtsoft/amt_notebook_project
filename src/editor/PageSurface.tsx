@@ -19,8 +19,12 @@ import { openMenuAt } from '../ui/menu';
 import { PdfPageView } from '../pdf/PdfPageView';
 import { useApp } from '../state/store';
 import { TextBoxView } from './TextBoxView';
+import { ImageView } from '../images/ImageView';
+import { ImageSelection } from '../images/ImageSelection';
+import { commitImage } from '../images/imageActions';
+import type { ImageObject } from '../model/types';
 
-export type ObjectSelection = { kind: 'table'; sel: TableSelection } | { kind: 'text'; id: string } | null;
+export type ObjectSelection = { kind: 'table'; sel: TableSelection } | { kind: 'text'; id: string } | { kind: 'image'; id: string } | null;
 
 export interface Flash {
   objectId: string;
@@ -30,6 +34,7 @@ export interface Flash {
 }
 
 interface Props {
+  paneId: string;
   notebookId: string;
   page: Page;
   width: number;
@@ -44,7 +49,7 @@ interface Props {
 }
 
 export const PageSurface = memo(function PageSurface(p: Props) {
-  const { notebookId, page, width, height, zoom, tool, locked, selection, flash, onSelection, onActivate } = p;
+  const { paneId, notebookId, page, width, height, zoom, tool, locked, selection, flash, onSelection, onActivate } = p;
   const editable = !locked && tool === 'select';
   const pageId = page.id;
   const label = useApp((s) => s.notebooks[notebookId]?.title ?? 'PDF');
@@ -63,6 +68,9 @@ export const PageSurface = memo(function PageSurface(p: Props) {
     [notebookId, pageId],
   );
   const setSel = useCallback((s: ObjectSelection) => onSelection(pageId, s), [onSelection, pageId]);
+  const onImageCommit = useCallback((o: ImageObject, label: string) => commitImage(notebookId, pageId, o, label), [notebookId, pageId]);
+  const selectedImage =
+    editable && selection?.kind === 'image' ? (page.objects.find((o) => o.id === selection.id && o.type === 'image') as ImageObject | undefined) : undefined;
 
   return (
     <div className="page-frame" data-page-id={pageId} style={{ width: width * zoom, height: height * zoom }}>
@@ -96,6 +104,16 @@ export const PageSurface = memo(function PageSurface(p: Props) {
               onUpdate={(fn, label) => A.editTable(notebookId, pageId, o.id, fn, label)}
               onCellCommit={(row, col, text) => A.setTableCellText(notebookId, pageId, o.id, row, col, text)}
             />
+          ) : o.type === 'image' ? (
+            <ImageView
+              key={o.id}
+              obj={o}
+              zoom={zoom}
+              editable={editable}
+              selected={selectedImage?.id === o.id}
+              onSelect={() => selectedImage?.id !== o.id && setSel({ kind: 'image', id: o.id })}
+              onCommit={onImageCommit}
+            />
           ) : (
             <TextBoxView
               key={o.id}
@@ -114,6 +132,16 @@ export const PageSurface = memo(function PageSurface(p: Props) {
           ),
         )}
         </GuideContext.Provider>
+        {selectedImage && (
+          <ImageSelection
+            key={selectedImage.id}
+            obj={selectedImage}
+            zoom={zoom}
+            page={{ w: width, h: height }}
+            sel={{ paneId, notebookId, pageId, id: selectedImage.id }}
+            onCommit={onImageCommit}
+          />
+        )}
         <GuideLayer guides={guides} zoom={zoom} />
       </div>
       <InkLayer

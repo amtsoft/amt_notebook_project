@@ -1,4 +1,5 @@
 /** Top application toolbar of the editor. */
+import { chooseImageFiles, pasteFromToolbar } from '../images/imageActions';
 import { useState } from 'react';
 import { HIGHLIGHTER_WIDTHS, INK_COLORS, PEN_WIDTHS } from '../model/catalog';
 import { addObject } from '../model/notebook';
@@ -25,7 +26,9 @@ const TOOLS: { id: Tool; label: string; icon: IconName; key: string }[] = [
 ];
 
 function objectBottom(o: PageObject) {
-  return o.type === 'table' ? o.y + tableSize(o).height : o.y + o.fontSize * 1.5 * Math.max(1, o.text.split('\n').length);
+  if (o.type === 'table') return o.y + tableSize(o).height;
+  if (o.type === 'image') return o.y + o.height;
+  return o.y + o.fontSize * 1.5 * Math.max(1, o.text.split('\n').length);
 }
 
 /** Insert an object into the active pane's current page and select it. */
@@ -231,6 +234,27 @@ export function EditorToolbar({ onHelp }: { onHelp: () => void }) {
       >
         <Icon name="text" /> <span className="hide-narrow">Text</span>
       </button>
+      <div className="seg">
+        <button className="btn" disabled={!pane || pane.locked} title="Insert image from this device (JPEG, PNG, WebP; HEIC in Safari)" onClick={chooseImageFiles}>
+          <Icon name="image" /> <span className="hide-narrow">Image</span>
+        </button>
+        <button
+          className="btn icon snap-more"
+          disabled={!pane || pane.locked}
+          aria-label="More image options"
+          title="More image options"
+          onClick={(e) =>
+            openMenuAt(e.currentTarget, [
+              { label: 'Insert image from file…', icon: 'image', onSelect: chooseImageFiles },
+              { label: 'Paste image', icon: 'paste', shortcut: 'Ctrl V', onSelect: () => void pasteFromToolbar() },
+              'separator',
+              { label: 'Tip: paste screenshots with Ctrl/⌘ V', disabled: true },
+            ])
+          }
+        >
+          <Icon name="chevronDown" size={10} />
+        </button>
+      </div>
       <button className="btn" disabled={!pane || pane.locked} title="Add page after current" onClick={() => pane && A.addPage(pane.notebookId, pane.pageId, pane.id)}>
         <Icon name="page" /> <span className="hide-narrow">Page</span>
       </button>

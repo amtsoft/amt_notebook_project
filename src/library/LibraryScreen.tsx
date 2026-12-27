@@ -502,7 +502,7 @@ export function LibraryScreen() {
           ) : lib.layout === 'grid' ? (
             <ul className="gallery">
               {folderList.map((f) => (
-                <FolderCard key={f.id} f={f} showPath={flatView} />
+                <FolderCard key={f.id} f={f} showPath={flatView || atFoldersRoot} />
               ))}
               {list.map((nb, i) => (
                 <NotebookCard key={nb.id} nb={nb} layout="grid" index={canReorder ? i : undefined} insertBefore={insertAt === i} insertAfter={insertAt === list.length && i === list.length - 1} showPath={flatView} />
@@ -521,7 +521,7 @@ export function LibraryScreen() {
               </thead>
               <tbody>
                 {folderList.map((f) => (
-                  <FolderRow key={f.id} f={f} showPath={flatView} />
+                  <FolderRow key={f.id} f={f} showPath={flatView || atFoldersRoot} />
                 ))}
                 {list.map((nb, i) => (
                   <NotebookCard key={nb.id} nb={nb} layout="list" index={canReorder ? i : undefined} insertBefore={insertAt === i} insertAfter={insertAt === list.length && i === list.length - 1} showPath={flatView} />

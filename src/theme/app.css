@@ -599,3 +599,57 @@ kbd {
 }
 .badge.cover-none { background: rgba(0, 0, 0, 0.05); color: var(--text-muted, #6b6880); }
 .crumb-collection { margin-left: 8px; }
+
+/* ================================================================ images (0.4) */
+.image-obj { position: absolute; transform-origin: 50% 50%; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.image-obj.editable { cursor: move; }
+.image-obj.editable:not(.selected):hover { outline: 1px solid rgba(91, 73, 214, 0.45); }
+.image-obj.selected { touch-action: none; }
+.image-obj.cropping { visibility: hidden; }
+.image-clip { position: absolute; inset: 0; overflow: hidden; }
+.image-clip img, .img-crop-ghost { position: absolute; display: block; max-width: none; pointer-events: none; }
+.image-missing {
+  position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  background: repeating-linear-gradient(45deg, #f4f2fb, #f4f2fb 8px, #ebe8f7 8px, #ebe8f7 16px); color: var(--text-2); font-size: 12px; border: 1px dashed var(--line);
+}
+
+/* Selection chrome: above every object, so it works whatever the stacking order. */
+.img-sel-layer { position: absolute; inset: 0; pointer-events: none; z-index: 15; outline: none; }
+.img-sel { position: absolute; transform-origin: 50% 50%; outline: 1.5px solid var(--focus); pointer-events: none; }
+.img-handle {
+  position: absolute; background: #fff; border: 1px solid var(--focus); border-radius: 2px; pointer-events: auto; touch-action: none;
+  transform: translate(-50%, -50%);
+}
+.img-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.img-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.img-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.img-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.img-rotate-stem { position: absolute; left: 50%; bottom: 100%; background: var(--focus); transform: translateX(-50%); pointer-events: none; }
+.img-rotate {
+  position: absolute; left: 50%; transform: translateX(-50%); border-radius: 50%; background: #fff; border: 1.5px solid var(--focus);
+  pointer-events: auto; cursor: grab; touch-action: none;
+}
+.img-rotate:active { cursor: grabbing; }
+.img-toolbar {
+  position: absolute; display: flex; align-items: center; gap: 2px; padding: 2px; pointer-events: auto; white-space: nowrap;
+  background: var(--surface, #fff); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-pop);
+}
+.img-toolbar .obj-handle { width: 26px; height: 26px; }
+.img-toolbar .obj-handle.text { width: auto; padding: 0 8px; font-size: 12px; gap: 4px; display: inline-flex; align-items: center; }
+.img-toolbar .obj-handle.primary { background: var(--focus); color: #fff; }
+.img-toolbar-sep { width: 1px; align-self: stretch; margin: 3px 2px; background: var(--line); }
+.img-toolbar-label { font-size: 12px; font-weight: 600; padding: 0 6px 0 4px; color: var(--text-2); }
+
+/* Crop editor */
+.img-crop-full { position: absolute; transform-origin: 50% 50%; pointer-events: none; }
+.img-crop-ghost { inset: 0; width: 100%; height: 100%; opacity: 0.35; }
+.img-crop-window { position: absolute; border: 1.5px solid #fff; outline: 1px solid var(--focus); box-shadow: 0 0 0 9999px rgba(30, 26, 60, 0.18); pointer-events: auto; cursor: move; touch-action: none; }
+.crop-handle { position: absolute; background: #fff; border: 1px solid var(--focus); transform: translate(-50%, -50%); pointer-events: auto; touch-action: none; }
+.crop-handle.nw { left: 0; top: 0; cursor: nwse-resize; }
+.crop-handle.n { left: 50%; top: 0; cursor: ns-resize; }
+.crop-handle.ne { left: 100%; top: 0; cursor: nesw-resize; }
+.crop-handle.e { left: 100%; top: 50%; cursor: ew-resize; }
+.crop-handle.se { left: 100%; top: 100%; cursor: nwse-resize; }
+.crop-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
+.crop-handle.w { left: 0; top: 50%; cursor: ew-resize; }

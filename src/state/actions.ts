@@ -4,7 +4,11 @@
  */
 import * as NB from '../model/notebook';
 import { newId } from '../model/ids';
-import { createBackup, decodeBackupPdfs, ImportError, missingPdfIds, parseBackup, prepareImport, referencedPdfIds, serializeBackup } from '../model/serialize';
+import { createBackup, decodeBackupImages, decodeBackupPdfs, ImportError, missingImageIds, missingPdfIds, parseBackup, prepareImport, referencedPdfIds, serializeBackup } from '../model/serialize';
+import { allImageIds, getImage, saveImage } from '../persistence/imageStore';
+// Used only inside functions, so the circular import (imageActions uses these actions) is safe.
+import { cleanUpImages } from '../images/imageActions';
+import type { ImageAssetRecord } from '../model/types';
 import { createPdfNotebook } from '../model/pdf';
 import { contentId, looksLikePdf } from '../model/bytes';
 import type { PdfFileRecord } from '../model/types';
@@ -42,7 +46,11 @@ export function notify(message: string, kind: 'info' | 'error' = 'info') {
 
 let booting: Promise<void> | null = null;
 export function initApp(factory?: IDBFactory) {
-  booting ??= boot(factory).then(() => loadPdfText().catch(() => undefined));
+  booting ??= boot(factory).then(() => {
+    void loadPdfText().catch(() => undefined);
+    // Image files no notebook has used for a day (e.g. deleted images whose undo history is gone).
+    setTimeout(() => void cleanUpImages(24 * 3600_000).catch(() => undefined), 5000);
+  });
   return booting;
 }
 
@@ -314,6 +322,11 @@ export function deleteForever(id: string) {
   markNotebookDeleted(id);
   // Remove the original PDF file once nothing else refers to it.
   if (gone) for (const pdfId of referencedPdfIds([gone])) void deletePdfIfUnused(pdfId, Object.values(getState().notebooks));
+  // …and its image files, unless another notebook, undo history or the clipboard still uses them.
+  if (gone) {
+    const ids = NB.referencedImageIds(gone.pages);
+    if (ids.size) void cleanUpImages(0, ids).catch(() => undefined);
+  }
 }
 
 export function emptyTrash() {
@@ -595,13 +608,25 @@ async function collectPdfs(list: Notebook[]): Promise<PdfFileRecord[]> {
   return pdfs;
 }
 
+async function collectImages(list: Notebook[]): Promise<ImageAssetRecord[]> {
+  const out: ImageAssetRecord[] = [];
+  let missing = 0;
+  for (const id of NB.referencedImageIds(list.flatMap((n) => n.pages))) {
+    const r = await getImage(id);
+    if (r) out.push(r);
+    else missing++;
+  }
+  if (missing) notify(`${missing} image file(s) could not be found and were left out of the backup.`, 'error');
+  return out;
+}
+
 /** Export chosen notebooks (with the folders and collections they are in). */
 export async function exportNotebooks(ids: string[]) {
   flushCellEdits();
   const s = getState();
   const list = ids.map((id) => s.notebooks[id]).filter(Boolean);
   if (!list.length) return;
-  const backup = createBackup(list, s.collections, await collectPdfs(list), s.folders, 'notebooks');
+  const backup = createBackup(list, s.collections, await collectPdfs(list), s.folders, 'notebooks', await collectImages(list));
   const date = new Date().toISOString().slice(0, 10);
   const name = list.length === 1 ? `${safeName(list[0].title)}-${date}.notebook.json` : `notebooks-${date}.json`;
   download(name, serializeBackup(backup));
@@ -616,7 +641,7 @@ export async function exportLibrary() {
   flushCellEdits();
   const s = getState();
   const list = Object.values(s.notebooks).filter((n) => !n.deletedAt);
-  const backup = createBackup(list, s.collections, await collectPdfs(list), s.folders, 'library');
+  const backup = createBackup(list, s.collections, await collectPdfs(list), s.folders, 'library', await collectImages(list));
   download(`notebook-library-backup-${new Date().toISOString().slice(0, 10)}.json`, serializeBackup(backup));
   notify(`Backed up the library: ${list.length} notebook${list.length === 1 ? '' : 's'}, ${s.folders.length} folder${s.folders.length === 1 ? '' : 's'}, ${s.collections.length} collection${s.collections.length === 1 ? '' : 's'}`);
 }
@@ -629,6 +654,12 @@ export async function importBackupText(text: string): Promise<number> {
     const files = decodeBackupPdfs(backup).filter((p) => !existing.has(p.id));
     await ensureSpaceFor(files.reduce((a, p) => a + p.size, 0));
     for (const f of files) await savePdfFile(f);
+    // Image files: written once each, before the notebooks that use them.
+    const haveImages = await allImageIds();
+    const imageFiles = decodeBackupImages(backup).filter((m) => !haveImages.has(m.id));
+    await ensureSpaceFor(imageFiles.reduce((a, m) => a + m.size, 0));
+    for (const m of imageFiles) await saveImage(m);
+    const missingImages = missingImageIds(backup, haveImages);
     const missing = missingPdfIds(backup, existing);
     const s = getState();
     const { notebooks, collections, folders } = prepareImport(backup, new Set(Object.keys(s.notebooks)), s.collections, s.folders);
@@ -645,7 +676,8 @@ export async function importBackupText(text: string): Promise<number> {
     files.forEach((f) => void ensurePdfText(f.id, f.name));
     const what = `${notebooks.length} notebook${notebooks.length === 1 ? '' : 's'}${folders.length ? `, ${folders.length} folder${folders.length === 1 ? '' : 's'}` : ''}${collections.length ? `, ${collections.length} collection${collections.length === 1 ? '' : 's'}` : ''}`;
     const verb = backup.scope === 'library' ? 'Restored library backup:' : 'Imported';
-    if (missing.length) notify(`${verb} ${what}. ${missing.length} PDF file(s) were not in the backup, so those pages show annotations only.`, 'error');
+    if (missingImages.length) notify(`${verb} ${what}. ${missingImages.length} image file(s) were not in the backup, so those images show as unavailable.`, 'error');
+    else if (missing.length) notify(`${verb} ${what}. ${missing.length} PDF file(s) were not in the backup, so those pages show annotations only.`, 'error');
     else notify(`${verb} ${what}${files.length ? ` and ${files.length} PDF${files.length === 1 ? '' : 's'}` : ''}`);
     return notebooks.length;
   } catch (e) {

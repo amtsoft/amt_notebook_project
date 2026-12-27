@@ -114,8 +114,61 @@ export interface TextObject {
   fontSize: number;
 }
 
-/** Any object placed on a page underneath the ink layer. */
-export type PageObject = TableObject | TextObject;
+/* ------------------------------------------------------------------ Images (0.4) */
+
+/** Visible part of the source image, as fractions (0–1) of its width and height. */
+export interface ImageCrop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * A picture placed on a page. The binary data lives once in the `images` store
+ * (`assetId` is a hash of its content), so duplicates and copies share it.
+ * Geometry is in page units: (x, y, width, height) is the *unrotated* frame of
+ * the visible (cropped) part, rotated by `rotation` degrees clockwise around its
+ * centre. Cropping never discards pixels; it only changes `crop`.
+ */
+export interface ImageObject {
+  type: 'image';
+  id: Id;
+  assetId: Id;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Degrees clockwise, 0 ≤ rotation < 360. */
+  rotation: number;
+  crop: ImageCrop;
+  /** Pixel size of the whole source image after EXIF orientation. */
+  sourceWidth: number;
+  sourceHeight: number;
+  /** Original file name, used as the accessible label. */
+  name?: string;
+}
+
+/** Stored image file (`images` store, DB v3). Written once per distinct file. */
+export interface ImageAssetRecord {
+  id: Id;
+  name: string;
+  /** image/jpeg, image/png or image/webp (HEIC is converted to JPEG on import). */
+  mime: string;
+  size: number;
+  width: number;
+  height: number;
+  data: ArrayBuffer;
+  /** Reduced copy for on-screen display of very large images (created lazily). */
+  display?: { mime: string; width: number; height: number; data: ArrayBuffer };
+  createdAt: Timestamp;
+}
+
+/**
+ * Any object placed on a page underneath the ink layer. The array order of
+ * `Page.objects` is the stacking order (first = back), for every object type.
+ */
+export type PageObject = TableObject | TextObject | ImageObject;
 
 /* ------------------------------------------------------------------ Pages */
 

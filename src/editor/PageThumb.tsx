@@ -5,6 +5,7 @@ import type { Page } from '../model/types';
 import { Paper } from './Paper';
 import { TableView } from '../table/TableView';
 import { PdfPageView } from '../pdf/PdfPageView';
+import { ImageView } from '../images/ImageView';
 
 const noop = () => {};
 
@@ -46,6 +47,8 @@ export const PageThumb = memo(function PageThumb({ page, width, height, thumbWid
             {page.objects.map((o) =>
               o.type === 'table' ? (
                 <TableView key={o.id} table={o} zoom={zoom} editable={false} selection={null} onSelectionChange={noop} onUpdate={noop} onCellCommit={noop} />
+              ) : o.type === 'image' ? (
+                <ImageView key={o.id} obj={o} zoom={zoom} editable={false} selected={false} thumb />
               ) : (
                 <div key={o.id} className="text-obj" style={{ left: o.x, top: o.y, width: o.width, fontSize: o.fontSize }}>
                   <div className="text-static">{o.text}</div>

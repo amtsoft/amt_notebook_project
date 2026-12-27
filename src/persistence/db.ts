@@ -7,17 +7,19 @@
  *   meta        – small key/value records: workspace layout, tool settings, flags
  *   pdfs        – (v2) original PDF files, one record per file, written once at import
  *   pdfText     – (v2) text extracted from each PDF page, for search
+ *   images      – (v3) image files placed on pages, one record per distinct file
  *
  * Migrations (onupgradeneeded only ever *adds* stores; existing data is untouched):
  *   v1 → v2  add `pdfs` and `pdfText`.
+ *   v2 → v3  add `images`.
  *
  * The workspace is stored separately from notebook content so that tab and
  * scroll changes never rewrite notebook data.
  */
-import type { Collection, Notebook, PdfFileRecord } from '../model/types';
+import type { Collection, ImageAssetRecord, Notebook, PdfFileRecord } from '../model/types';
 
 export const DB_NAME = 'amt-notebook';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 export interface PdfTextRecord {
   id: string;
@@ -61,6 +63,10 @@ export class NotebookDb {
       if (version >= 2) {
         if (!db.objectStoreNames.contains('pdfs')) db.createObjectStore('pdfs', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('pdfText')) db.createObjectStore('pdfText', { keyPath: 'id' });
+      }
+      // v3
+      if (version >= 3) {
+        if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'id' });
       }
     };
     open.onblocked = () => console.warn('Notebook storage upgrade is waiting for other open tabs of this app to close.');
@@ -148,6 +154,48 @@ export class NotebookDb {
   async loadPdfText(): Promise<PdfTextRecord[]> {
     const tx = this.db.transaction('pdfText', 'readonly');
     return req(tx.objectStore('pdfText').getAll() as IDBRequest<PdfTextRecord[]>);
+  }
+
+  /* ---------------- images (v3) */
+
+  async saveImage(rec: ImageAssetRecord): Promise<void> {
+    const tx = this.db.transaction('images', 'readwrite');
+    tx.objectStore('images').put(rec);
+    await done(tx);
+  }
+
+  async getImage(id: string): Promise<ImageAssetRecord | undefined> {
+    const tx = this.db.transaction('images', 'readonly');
+    return req(tx.objectStore('images').get(id) as IDBRequest<ImageAssetRecord | undefined>);
+  }
+
+  async imageIds(): Promise<string[]> {
+    const tx = this.db.transaction('images', 'readonly');
+    return (await req(tx.objectStore('images').getAllKeys())).map(String);
+  }
+
+  /** id → createdAt for every stored image, without reading the image data. */
+  async imageDates(): Promise<Map<string, number>> {
+    const tx = this.db.transaction('images', 'readonly');
+    const out = new Map<string, number>();
+    await new Promise<void>((resolve, reject) => {
+      const cur = tx.objectStore('images').openCursor();
+      cur.onerror = () => reject(cur.error);
+      cur.onsuccess = () => {
+        const c = cur.result;
+        if (!c) return resolve();
+        const v = c.value as ImageAssetRecord;
+        out.set(v.id, v.createdAt);
+        c.continue();
+      };
+    });
+    return out;
+  }
+
+  async deleteImage(id: string): Promise<void> {
+    const tx = this.db.transaction('images', 'readwrite');
+    tx.objectStore('images').delete(id);
+    await done(tx);
   }
 
   close() {

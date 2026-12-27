@@ -27,9 +27,9 @@ export function looksLikePdf(buf: ArrayBuffer): boolean {
 }
 
 /** Content-derived id (SHA-256) so the same file is stored once; random when hashing is unavailable. */
-export async function contentId(buf: ArrayBuffer, fallback: () => string): Promise<string> {
+export async function contentId(buf: ArrayBuffer, fallback: () => string, prefix = 'pdf_'): Promise<string> {
   const subtle = (globalThis.crypto as Crypto | undefined)?.subtle;
   if (!subtle) return fallback();
   const hash = new Uint8Array(await subtle.digest('SHA-256', buf));
-  return 'pdf_' + [...hash.slice(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return prefix + [...hash.slice(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }

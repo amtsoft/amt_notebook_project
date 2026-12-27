@@ -3,6 +3,7 @@
  * Each pane keeps its own page, scroll position, zoom, lock state and
  * object selection. Only pages near the viewport are fully rendered.
  */
+import { setSelectedImage } from '../images/imageActions';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PageSurface, type Flash, type ObjectSelection } from '../editor/PageSurface';
 import { pageLabel } from '../model/notebook';
@@ -154,16 +155,31 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
   // Select an object that was just inserted from the toolbar.
   useEffect(() => {
     const on = (e: Event) => {
-      const d = (e as CustomEvent).detail as { paneId: string; pageId: string; objectId: string; kind: 'table' | 'text' };
+      const d = (e as CustomEvent).detail as { paneId: string; pageId: string; objectId: string | null; kind: 'table' | 'text' | 'image' | 'none' };
       if (d.paneId !== paneId) return;
+      if (d.kind === 'none' || !d.objectId) {
+        setSelection(null);
+        return;
+      }
       setSelection({
         pageId: d.pageId,
-        sel: d.kind === 'table' ? { kind: 'table', sel: { tableId: d.objectId, anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 }, editing: null } } : { kind: 'text', id: d.objectId },
+        sel:
+          d.kind === 'table'
+            ? { kind: 'table', sel: { tableId: d.objectId, anchor: { r: 0, c: 0 }, focus: { r: 0, c: 0 }, editing: null } }
+            : d.kind === 'image'
+              ? { kind: 'image', id: d.objectId }
+              : { kind: 'text', id: d.objectId },
       });
     };
     window.addEventListener('notebook:select-object', on);
     return () => window.removeEventListener('notebook:select-object', on);
   }, [paneId]);
+
+  // Tell the clipboard handlers which image (if any) this pane has selected.
+  useEffect(() => {
+    if (selection?.sel?.kind === 'image' && pane) setSelectedImage({ paneId, notebookId: pane.notebookId, pageId: selection.pageId, id: selection.sel.id });
+    else setSelectedImage(null, paneId);
+  }, [selection, paneId, pane?.notebookId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Clear selection when the tool changes away from select.
   useEffect(() => {
@@ -287,6 +303,7 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
               </div>
               {i >= vis.first - 1 && i <= vis.last + 1 ? (
                 <PageSurface
+                  paneId={paneId}
                   notebookId={nb.id}
                   page={p}
                   width={sizes[i].width}

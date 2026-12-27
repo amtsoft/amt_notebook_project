@@ -118,7 +118,7 @@ commits on pointer-up, as one `editPage` (one undo step) through `applyStrokeRep
 replaces erased strokes in place and keeps any added meanwhile. A cancel restores the committed
 strokes.
 
-### Folders and custom order (0.3)
+### Folders, collections and scopes (0.3, 0.4)
 Folders are a flat list stored in the `meta` store under `folders` (no IndexedDB version change)
 and in `state.folders`. Pure operations live in `model/folders.ts` (child lists, paths, subtree,
 cycle checks, move with notebooks across collections, delete-moves-contents-up, sanitising). The
@@ -137,6 +137,54 @@ it measures the page and sibling objects from the DOM (`data-object-id`, real re
 at drag start, previews through the component, reports guides to `GuideLayer` through a context,
 and commits once on release. Alt bypasses snapping. Page alignment commands use the same measured
 sizes (`editor/objectAlign.ts`).
+
+### Library model (0.4)
+Folders form one tree for the whole library (`model/folders.ts`). Collection membership is a
+separate, optional property (`collectionId` may be null) with one invariant: a folder has its
+parent's collection, so the top-level folder decides the collection of everything inside it, and a
+notebook in a folder has the folder's collection. Every operation keeps this (moving a folder
+re-labels its subtree and notebooks; `setFolderCollection` only applies to top-level folders;
+deleting a collection detaches instead of deleting), and `sanitizeFolders` repairs stored or
+imported data the same way. A *location* is a folder or the top level of a collection (or of the
+library, with collectionId null). The library section `{kind: 'folders', folderId}` browses the
+tree; `{kind: 'collection', id, folderId}` browses a collection. Search scopes
+(`notebooksInScope`, `foldersInScope`) are pure functions used for both title and content search.
+Backups carry an explicit `scope`; the old "one notebook means a notebook export" heuristic is gone.
+
+### Images (0.4)
+* **Data:** an `ImageObject` on the page (frame, rotation, crop, `assetId`) plus one
+  `ImageAssetRecord` per distinct file in the IndexedDB `images` store (v3), keyed by a SHA-256 of
+  the stored bytes, so duplicating, copying and pasting never copy binary data. Records hold the
+  original (JPEG/PNG/WebP untouched; HEIC converted to JPEG where the browser can decode it) and,
+  for images over 2048 px on the long edge, a reduced display copy (WebP for transparent images,
+  JPEG otherwise; made at import or lazily for restored files). Notebook records never contain
+  image bytes.
+* **Import** (`images/decode.ts`): the format is recognised from bytes and the pixel size read
+  from the header (`model/imageFormat.ts`), so oversized files are refused before decoding; then
+  `createImageBitmap` (EXIF orientation applied) checks the file decodes and gives the oriented
+  size. Everything is local.
+* **Geometry** (`model/imageGeom.ts`, pure): frames are rotated about their centre; page
+  boundaries use the rotated bounding box; corner resizing keeps the opposite corner fixed in page
+  space for any rotation and bisects back to the largest size that fits; crops are windows on the
+  source, applied so the kept part does not move.
+* **Rendering:** `ImageView` keeps one `<img>` mounted and changes only CSS while dragging, so the
+  browser decodes once. Object URLs come from a shared, reference-counted cache
+  (`images/assetUrls.ts`), requested only by mounted pages (the editor mounts pages near the
+  viewport; thumbnails when visible) and revoked 20 s after the last user. The display copy is used
+  unless the image is shown larger than it at the current zoom and pixel ratio. Gestures write
+  transient geometry to a per-image preview store (`images/preview.ts`), so only that image and its
+  overlay re-render; the store is updated once on release (one undo step, one save).
+* **Selection chrome** (`ImageSelection`) is drawn in a layer above all objects, so handles stay
+  usable whatever the stacking order, and the image's own place in `page.objects` remains visible.
+  Moving uses the shared snapping controller with the rotated bounding box (`data-bbox`) and
+  `clampToPage`.
+* **Clipboard** (`images/imageActions.ts`): copy/cut write the objects in a custom type
+  (`application/x-amt-notebook-objects`) on the clipboard event and keep an in-app copy for the
+  Paste command; paste prefers that type, then image files (screenshots). The handlers ignore
+  events from text fields and table cells.
+* **Clean-up:** files are deleted only when nothing uses them: notebooks (Trash included), undo
+  and redo history, and the image clipboard; on permanent notebook deletion (its files only) and at
+  start-up (files older than a day, as another open tab may be using newer ones).
 
 ## Where to extend
 

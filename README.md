@@ -38,16 +38,24 @@ Everything in them can be edited or deleted.
 ## Features
 
 ### Library
-* Sections: Documents, Favourites, Recent, user collections, Trash.
-* Create, rename and delete collections. Deleting a collection keeps its notebooks.
+* Sections: Documents, Favourites, Recent, **Folders**, user collections, Trash.
+* **Documents** lists every notebook and every folder (folders first, marked “Folder”), each with
+  its location (for example *University / Week 1* or *Folders · no collection*).
+* Create, rename and delete collections. Deleting a collection keeps its notebooks and folders,
+  where they are, without the collection.
 * Pastel notebook covers with spines, page edges and original motifs.
 * Grid and list views. Sort by modified, last opened, created, title or **Custom order**.
-* **Folders (0.3):** nested folders inside collections. **New folder** creates one in the current
-  location (outside a collection it asks where). Folders appear before notebooks, show their
-  contents count, and open on click. Breadcrumbs (Collections / University / Week 1) and an
-  **Up** button navigate back. Each folder's ⋯ menu has Open, Rename, Move and Delete. Deleting a
-  folder never deletes notebooks: its notebooks and subfolders move to the parent. A folder can't
-  be moved into itself or one of its own subfolders.
+* **Folders:** nested folders. The **Folders** section shows every folder, whatever its
+  collection (0.4). A folder can be created without a collection (**New folder** in Documents or
+  Folders defaults to *No collection*) and added to one later from its ⋯ menu → **Collection**.
+  Each notebook and each folder is in at most one collection; a folder's collection applies to
+  everything inside it, and moving a folder into another folder or collection moves its whole
+  contents with it. Collections show only their own notebooks and folders.
+  Folders appear before notebooks, show their contents count, and open on click. Breadcrumbs
+  (*Folders / Week 1* or *Collections / University / Week 1*) and an **Up** button navigate back.
+  Each folder's ⋯ menu has Open, Rename, Move, Collection and Delete. Deleting a folder never
+  deletes notebooks: its notebooks and subfolders move to the parent. A folder can't be moved into
+  itself or one of its own subfolders.
 * **Drag and drop (0.3, mouse):** drag a notebook onto a folder, a breadcrumb or a sidebar
   collection to move it there; drop it between notebooks to reorder. Reordering while an
   automatic sort is active switches the location to Custom order (and says so). Folders can be
@@ -55,7 +63,13 @@ Everything in them can be edited or deleted.
   and pen, use **⋯ → Move to folder…** (and the folder menu's **Move folder…**) instead.
 * Custom order is kept per location (each collection or folder) and survives reloads.
 * Notebooks and PDFs created or imported while a folder is open go into that folder.
-* When searching inside a collection or folder, results include everything below it.
+* **Search follows the section (0.4):** in Documents it covers every notebook and folder; in a
+  collection only that collection's notebooks and folders; in a folder that folder and everything
+  inside it. Matches inside notebooks (content search) use the same scope.
+* **Back up all** saves the whole library: every notebook (outside the Trash), folder and
+  collection, empty ones included, with the folder tree, collection membership and custom order.
+  A notebook's ⋯ → **Export backup** saves just that notebook with its folder path. The file
+  records which of the two it is.
 * Title search, plus matches inside notebooks (page titles, table cells, typed text).
 * For each notebook: open, open in a new tab, open beside the current tab (split), rename,
   favourite, change the cover colour, move to a collection, export, and move to Trash.
@@ -131,6 +145,40 @@ Everything in them can be edited or deleted.
 * **Position on page** (table bar ✥▾, text box toolbar): centre on page, centre horizontally or
   vertically, or align to a page edge, using the object's real size (also on PDF pages).
 * Moving or aligning objects never moves ink. Each move is one undo step and is saved.
+
+### Images (0.4)
+* **Insert:** the toolbar's **Image** button opens the device's file picker (several files at
+  once is fine); **▾ → Paste image**, or **Ctrl/⌘ V** anywhere on a page, pastes a copied image or
+  screenshot. Images go on the active pane's current page, at their pixel size, scaled down to fit
+  inside the page margins when larger, aspect ratio kept.
+* **Formats:** JPEG, PNG (transparency kept) and WebP are stored exactly as imported. HEIC/HEIF
+  works where the browser can decode it (Safari 17+ on macOS and iOS); it is converted to a
+  high-quality JPEG so it also shows in other browsers. Chrome, Edge and Firefox can't decode HEIC,
+  so they explain how to export a JPEG instead. GIF (including animated), TIFF, BMP, SVG and AVIF
+  are refused with a message, as are damaged files. Limits: 40 MB per file, about 50 megapixels
+  and 16 384 px on a side.
+* **Editing** (Select tool): click an image to select it, drag it to move it. Corner handles
+  resize it with the aspect ratio kept (hold Shift for free resizing); the round handle rotates it
+  (snapping to right angles; Shift for 15° steps). The toolbar has Crop, Rotate left/right 90°,
+  Duplicate, Arrange, Position on page, Copy, Cut and Delete. Keyboard: Delete, arrows to nudge
+  (Shift: 10 units), Ctrl/⌘ D duplicate, Ctrl/⌘ C/X/V, Ctrl/⌘ ] and [ (with Shift: to front/back).
+* **Crop** keeps the whole original: the editor shows the full picture faded with the kept part
+  on top; drag the edges or corners, or drag the window to move it; **Done** (Enter), **Cancel**
+  (Esc) or **Reset**. Crop again at any time to widen it or reset it.
+* **Pages:** an image belongs to the page it was put on and stays inside it (moving, resizing and
+  rotating all stop at the page edges, using the rotated size). To move an image to another page,
+  cut or copy it and paste it there.
+* **Stacking order (0.4):** tables, text boxes and images share one order. Images use their
+  **Arrange** button; tables and text boxes have the same commands at the bottom of their
+  **Position** menu.
+* **Ink stays separate:** pen and highlighter write over images, both eraser modes only ever erase
+  ink, and moving, resizing, rotating or cropping an image never moves ink.
+* **Undo:** inserting, pasting, moving, resizing, rotating, cropping, arranging, duplicating,
+  cutting and deleting are each one undo step. A drag is saved once, when you let go.
+* **Storage:** each distinct image file is stored once (IndexedDB `images` store), however many
+  times it is duplicated, copied or pasted. Files that no notebook uses any more are removed when
+  a notebook is deleted permanently, and at start-up for files unused for more than a day (undo
+  history and the image clipboard are respected). Backups include the image files they use.
 
 ### Tables
 * Insert a table using a grid picker or by typing the number of rows and columns.
@@ -247,19 +295,34 @@ rewrite existing records.
 |---|---|
 | 1 | `notebooks`, `collections`, `meta` |
 | 2 (0.2) | adds `pdfs` (original PDF files, written once at import) and `pdfText` (extracted text for search) |
+| 3 (0.4) | adds `images` (image files used by image objects, one record per distinct file) |
 
 Opening 0.2 on a browser that has 0.1 data upgrades it automatically, and existing notebooks,
 ink, tabs and settings are kept (tested). If an old version of the app is still open in another
 tab, it is asked to close its connection so the upgrade can go ahead.
 
-The backup file format is now version 2 (adds `pdfs`). Version 1 backups still import. See
+The backup file format is now version 3 (adds `images`; version 2 added `pdfs`). Version 1 and 2
+backups still import. Folders (0.3) and the backup scope (0.4) are optional fields. See
 [docs/FORMAT.md](docs/FORMAT.md).
 
 ## Tests
 
-`npm test` runs 106 unit tests (Vitest). `npm run test:browser` runs 36 browser scenarios with
+`npm test` runs 137 unit tests (Vitest). `npm run test:browser` runs 49 browser scenarios with
 Playwright, each twice: against the dev server (React Strict Mode) and against the production
-build, so 72 runs in total.
+build, so 98 runs in total.
+
+New in 0.4: 31 unit tests for folders without collections, assigning collections later, moving
+subtrees between collections, deleting collections, search scopes, full-library backups with one
+notebook and empty folders, image format recognition and limits, image placement and fitting,
+page boundaries with rotation, resizing (aspect kept, free, rotated), rotation snapping,
+non-destructive cropping, stacking order, backups with images (v3, v2 compatibility, damaged or
+missing files), the IndexedDB v2 → v3 upgrade and unused-file clean-up. 13 browser scenarios:
+the Folders section, nesting, dragging between folders, assigning a collection later; search
+scope in Documents, collections and folders; a one-notebook library backup with empty folders
+restored in a fresh browser; JPEG/PNG/WebP import with fitting; refused and damaged files;
+clipboard paste; moving within the page; resize and rotate; crop and reset; stacking order across
+images and tables; duplicate, copy, cut and paste across pages with undo; persistence, split view
+and backup/restore; and ink and erasers over images.
 
 New in 0.3: 31 unit tests for partial erasing (vector clipping, fragment ids and attributes,
 pressure at cut points, tiny-fragment removal, object vs stroke results), folders (nesting,
@@ -314,8 +377,13 @@ These were left out on purpose to keep the first build reliable:
   Apple Pencil latency isn't claimed.
 * **Lasso selection** of ink.
 * **Library drag and drop is mouse-only.** Touch and pen use the Move to folder… menu items.
-* **Folders live inside collections.** Documents/Favourites/Recent show notebooks wherever they are
-  (with their location), but folders can't be created outside a collection.
+* **Image resizing does not snap** to the grid or alignment guides (moving does). Images are not
+  cropped to non-rectangular shapes, and there are no filters or adjustments.
+* **HEIC** can only be inserted in Safari (17+). Not tested here: no Safari was available.
+* **Copying images between browsers or profiles** is not possible (the file stays in the source
+  browser's storage); pasting a copied image into other applications is not supported either.
+* **EXIF orientation** relies on the browser (all current browsers apply it); not tested with
+  real camera files.
 * **Snapping** applies to tables and text boxes (the movable page objects); ink is never snapped
   or moved. Column-border drags in tables are not snapped.
 * **More than two panes per tab.** The model supports it; `MAX_PANES` is 2.

@@ -52,3 +52,11 @@ export function popRedo(nbId: string): HistoryEntry | undefined {
 export function clearHistory(nbId: string) {
   stacks.delete(nbId);
 }
+
+/** Every page snapshot held by undo/redo (used to keep image files that undo could bring back). */
+export function* allHistoryPages(): Generator<Page> {
+  for (const s of stacks.values()) for (const e of [...s.undo, ...s.redo]) {
+    yield e.before;
+    yield e.after;
+  }
+}

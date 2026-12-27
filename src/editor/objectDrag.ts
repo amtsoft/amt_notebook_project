@@ -25,7 +25,12 @@ export function currentSnapSettings(): SnapSettings {
 export function measureEnv(objectEl: HTMLElement, zoom: number): { env: SnapEnv; self: Rect } | null {
   const page = objectEl.closest<HTMLElement>('.page-content');
   if (!page) return null;
-  const rectOf = (el: HTMLElement): Rect => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
+  // Rotated objects (images) publish their bounding box; others are measured from layout.
+  const rectOf = (el: HTMLElement): Rect => {
+    const b = el.dataset.bbox?.split(' ').map(Number);
+    if (b && b.length === 4 && b.every(Number.isFinite)) return { x: b[0], y: b[1], w: b[2], h: b[3] };
+    return { x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight };
+  };
   const others = [...page.querySelectorAll<HTMLElement>('[data-object-id]')].filter((el) => el !== objectEl).map(rectOf);
   return { env: { page: { w: page.offsetWidth, h: page.offsetHeight }, others, threshold: thresholdFor(zoom) }, self: rectOf(objectEl) };
 }
@@ -41,6 +46,12 @@ interface DragOptions {
   zoom: number;
   mode: DragMode;
   guides: GuideSink;
+  /** The box being dragged, when it is not the element's layout box (a rotated image's bounding box). */
+  rect?: Rect;
+  /** Keep the box inside its page (images). */
+  clampToPage?: boolean;
+  /** Called on the first real movement (not for a plain click). */
+  onStart?: () => void;
   onPreview: (r: Rect) => void;
   /** Called once with the final rectangle, or null when nothing changed. */
   onEnd: (r: Rect | null) => void;
@@ -50,7 +61,9 @@ export function startObjectDrag(o: DragOptions) {
   o.e.preventDefault();
   o.e.stopPropagation();
   const m = measureEnv(o.objectEl, o.zoom);
-  const start: Rect = { x: o.x, y: o.y, w: m?.self.w ?? 0, h: m?.self.h ?? 0 };
+  const start: Rect = o.rect ?? { x: o.x, y: o.y, w: m?.self.w ?? 0, h: m?.self.h ?? 0 };
+  const page = m?.env.page;
+  let started = false;
   const settings = currentSnapSettings();
   const sx = o.e.clientX, sy = o.e.clientY;
   const pointerId = o.e.pointerId;
@@ -60,6 +73,12 @@ export function startObjectDrag(o: DragOptions) {
   const move = (ev: PointerEvent) => {
     if (ev.pointerId !== pointerId) return;
     const dx = (ev.clientX - sx) / o.zoom, dy = (ev.clientY - sy) / o.zoom;
+    if (!started) {
+      // A small jitter is still a click.
+      if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 3) return;
+      started = true;
+      o.onStart?.();
+    }
     const free = ev.altKey || !m;
     let r: Rect;
     let guides: Guide[] = [];
@@ -79,6 +98,9 @@ export function startObjectDrag(o: DragOptions) {
         guides = s.guides;
         r = { ...r, w: s.w, h: s.h };
       }
+    }
+    if (o.clampToPage && page) {
+      r = { ...r, x: Math.min(Math.max(0, r.x), Math.max(0, page.w - r.w)), y: Math.min(Math.max(0, r.y), Math.max(0, page.h - r.h)) };
     }
     last = r;
     o.guides.set(guides);

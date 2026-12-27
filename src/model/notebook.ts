@@ -153,6 +153,41 @@ export const replaceObject = (p: Page, o: PageObject): Page =>
 export const removeObject = (p: Page, id: string): Page =>
   touch({ ...p, objects: p.objects.filter((x) => x.id !== id) });
 
+/** Insert an object directly above another one in the stacking order (or on top). */
+export const insertObjectAfter = (p: Page, afterId: string | null, o: PageObject): Page => {
+  const i = afterId ? p.objects.findIndex((x) => x.id === afterId) : -1;
+  if (i < 0) return addObject(p, o);
+  const objects = [...p.objects];
+  objects.splice(i + 1, 0, o);
+  return touch({ ...p, objects });
+};
+
+export type ArrangeOp = 'forward' | 'backward' | 'front' | 'back';
+
+/**
+ * Change an object's place in the page's stacking order. The order is shared by
+ * tables, text boxes and images (first = back). Returns the page unchanged when
+ * the object is already there.
+ */
+export function arrangeObject(p: Page, id: string, op: ArrangeOp): Page {
+  const i = p.objects.findIndex((x) => x.id === id);
+  if (i < 0) return p;
+  const last = p.objects.length - 1;
+  const to = op === 'front' ? last : op === 'back' ? 0 : op === 'forward' ? Math.min(last, i + 1) : Math.max(0, i - 1);
+  if (to === i) return p;
+  const objects = [...p.objects];
+  const [o] = objects.splice(i, 1);
+  objects.splice(to, 0, o);
+  return touch({ ...p, objects });
+}
+
+/** Image files (asset ids) used by these pages. */
+export function referencedImageIds(pages: Iterable<Page>): Set<string> {
+  const ids = new Set<string>();
+  for (const p of pages) for (const o of p.objects) if (o.type === 'image') ids.add(o.assetId);
+  return ids;
+}
+
 export function structuredCloneSafe<T>(v: T): T {
   return typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v));
 }

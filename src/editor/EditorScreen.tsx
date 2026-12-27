@@ -1,4 +1,5 @@
 /** Notebook editor: toolbar, sidebar, tab bar, workspace and status bar. */
+import { copyImage, getSelectedImage, handlePasteEvent } from '../images/imageActions';
 import { useEffect, useState } from 'react';
 import { activePane, activeTab, MAX_PANES } from '../model/workspace';
 import * as A from '../state/actions';
@@ -102,6 +103,31 @@ export function EditorScreen() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Clipboard for images. Text fields and table cells (which keep focus in an
+  // input) handle their own copy and paste; these handlers only act elsewhere.
+  useEffect(() => {
+    const busy = (e: Event) => !!document.querySelector('.dialog') || isTyping(e.target as Element | null) || isTyping(document.activeElement);
+    const onCopy = (cut: boolean) => (e: ClipboardEvent) => {
+      if (busy(e)) return;
+      const sel = getSelectedImage();
+      if (sel) copyImage(sel, cut, e);
+    };
+    const copy = onCopy(false);
+    const cut = onCopy(true);
+    const paste = (e: ClipboardEvent) => {
+      if (busy(e) || getState().screen !== 'editor') return;
+      handlePasteEvent(e);
+    };
+    document.addEventListener('copy', copy);
+    document.addEventListener('cut', cut);
+    document.addEventListener('paste', paste);
+    return () => {
+      document.removeEventListener('copy', copy);
+      document.removeEventListener('cut', cut);
+      document.removeEventListener('paste', paste);
+    };
   }, []);
 
   return (

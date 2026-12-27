@@ -111,7 +111,7 @@ describe('backup format v2', () => {
     const { notebooks, collections } = createSeed();
     const nb = pdfNb();
     const b = createBackup([...notebooks, nb], collections, [rec(), rec('pdf_unused')]);
-    expect(b.version).toBe(2);
+    expect(b.version).toBe(3); // 0.4: images added (PDF handling unchanged)
     expect(b.pdfs.map((p) => p.id)).toEqual(['pdf_abc']);
     expect(referencedPdfIds([nb])).toEqual(new Set(['pdf_abc']));
   });

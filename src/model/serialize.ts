@@ -9,19 +9,23 @@
  *   "collections": Collection[],
  *   "pdfs": BackupPdf[],         // v2; original PDF files, base64-encoded
  *   "folders": Folder[],         // optional (0.3); notebooks refer to them by folderId
- *   "scope": "library" | "notebooks"   // optional (0.4): a full library backup, or chosen notebooks
+ *   "scope": "library" | "notebooks",  // optional (0.4): a full library backup, or chosen notebooks
+ *   "images": BackupImage[]      // v3 (0.4); image files used by image objects, base64-encoded
  * }
  *
- * Version 1 backups (no "pdfs") are still accepted.
+ * Version 1 (no "pdfs") and version 2 (no images) backups are still accepted.
  */
 import { newId } from './ids';
 import { validateTable } from './table';
-import type { Collection, Folder, Notebook, Page, PdfFileRecord } from './types';
+import type { Collection, Folder, ImageAssetRecord, Notebook, Page, PdfFileRecord } from './types';
+import { referencedImageIds } from './notebook';
+import { sniffImage } from './imageFormat';
+import { sanitizeCrop } from './imageGeom';
 import { folderPath, sanitizeFolders, sanitizeNotebookFolder } from './folders';
 import { arrayBufferToBase64, base64ToArrayBuffer, looksLikePdf } from './bytes';
 
 export const BACKUP_FORMAT = 'amt-notebook-backup';
-export const BACKUP_VERSION = 2;
+export const BACKUP_VERSION = 3;
 
 export interface BackupPdf {
   id: string;
@@ -30,6 +34,18 @@ export interface BackupPdf {
   pageCount: number;
   createdAt: number;
   /** Base64 of the original file bytes. */
+  data: string;
+}
+
+export interface BackupImage {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  width: number;
+  height: number;
+  createdAt: number;
+  /** Base64 of the stored file (the original for JPEG, PNG and WebP). */
   data: string;
 }
 
@@ -48,6 +64,8 @@ export interface Backup {
    * folders and collections they are in. Absent in older backups.
    */
   scope?: BackupScope;
+  /** v3: image files used by the notebooks (display copies are recreated after a restore). */
+  images: BackupImage[];
 }
 
 export type BackupScope = 'library' | 'notebooks';
@@ -73,7 +91,9 @@ export function createBackup(
   pdfs: PdfFileRecord[] = [],
   folders: Folder[] = [],
   scope: BackupScope = 'library',
+  images: ImageAssetRecord[] = [],
 ): Backup {
+  const usedImages = referencedImageIds(notebooks.flatMap((n) => n.pages));
   // The notebooks' folders plus their ancestors, so a restore rebuilds the same path.
   const neededFolders = new Map<string, Folder>();
   for (const n of notebooks) for (const f of folderPath(folders, n.folderId ?? null)) neededFolders.set(f.id, f);
@@ -92,6 +112,9 @@ export function createBackup(
       .filter((p) => needed.has(p.id))
       .map((p) => ({ id: p.id, name: p.name, size: p.size, pageCount: p.pageCount, createdAt: p.createdAt, data: arrayBufferToBase64(p.data) })),
     folders: scope === 'library' ? folders : [...neededFolders.values()],
+    images: images
+      .filter((r) => usedImages.has(r.id))
+      .map((r) => ({ id: r.id, name: r.name, mime: r.mime, size: r.size, width: r.width, height: r.height, createdAt: r.createdAt, data: arrayBufferToBase64(r.data) })),
   };
 }
 
@@ -114,16 +137,28 @@ function checkPage(p: unknown, where: string): Page {
   }
   if (!Array.isArray(p.objects) || !Array.isArray(p.strokes)) throw new ImportError(`${where}: page content is malformed`);
   for (const o of p.objects as unknown[]) {
-    if (!isObj(o) || (o.type !== 'table' && o.type !== 'text')) throw new ImportError(`${where}: unknown page object`);
+    if (!isObj(o) || (o.type !== 'table' && o.type !== 'text' && o.type !== 'image')) throw new ImportError(`${where}: unknown page object`);
     if (o.type === 'table') {
       const err = validateTable(o as never);
       if (err) throw new ImportError(`${where}: invalid table (${err})`);
     }
+    if (o.type === 'image') checkImageObject(o, where);
   }
   for (const s of p.strokes as unknown[]) {
     if (!isObj(s) || !Array.isArray(s.points) || s.points.length % 3 !== 0) throw new ImportError(`${where}: invalid ink stroke`);
   }
   return p as unknown as Page;
+}
+
+const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+
+/** Image objects must have a file reference and a sane frame; the crop is normalised. */
+function checkImageObject(o: Record<string, unknown>, where: string) {
+  if (typeof o.id !== 'string' || typeof o.assetId !== 'string') throw new ImportError(`${where}: image is missing its file reference`);
+  if (!finite(o.x) || !finite(o.y) || !(Number(o.width) > 0) || !(Number(o.height) > 0)) throw new ImportError(`${where}: image has an invalid position or size`);
+  if (!(Number(o.sourceWidth) > 0) || !(Number(o.sourceHeight) > 0)) throw new ImportError(`${where}: image is missing its pixel size`);
+  o.rotation = finite(o.rotation) ? ((Number(o.rotation) % 360) + 360) % 360 : 0;
+  o.crop = sanitizeCrop(isObj(o.crop) ? (o.crop as never) : undefined);
 }
 
 function checkNotebook(n: unknown, i: number): Notebook {
@@ -171,7 +206,20 @@ export function parseBackup(text: string): Backup {
     .filter((f): f is Folder => isObj(f) && typeof f.id === 'string' && typeof f.name === 'string' && (f.collectionId == null || typeof f.collectionId === 'string'))
     .map((f) => ({ ...f, collectionId: f.collectionId ?? null, parentId: f.parentId ?? null }));
   const scope = data.scope === 'library' || data.scope === 'notebooks' ? data.scope : undefined;
-  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: String(data.exportedAt ?? ''), scope, notebooks, collections, pdfs, folders };
+  const images = (Array.isArray(data.images) ? data.images : []).map((m, i): BackupImage => {
+    if (!isObj(m) || typeof m.id !== 'string' || typeof m.data !== 'string') throw new ImportError(`Image ${i + 1} in the backup is malformed.`);
+    return {
+      id: m.id,
+      name: String(m.name ?? 'image'),
+      mime: String(m.mime ?? 'image/png'),
+      size: Number(m.size) || 0,
+      width: Number(m.width) || 0,
+      height: Number(m.height) || 0,
+      createdAt: Number(m.createdAt) || Date.now(),
+      data: m.data,
+    };
+  });
+  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, exportedAt: String(data.exportedAt ?? ''), scope, notebooks, collections, pdfs, folders, images };
 }
 
 /** Decode the PDFs of a parsed backup, checking each is really a PDF. */
@@ -186,6 +234,29 @@ export function decodeBackupPdfs(backup: Backup): PdfFileRecord[] {
     if (!looksLikePdf(data)) throw new ImportError(`The file “${p.name}” in the backup is not a PDF.`);
     return { id: p.id, name: p.name, size: data.byteLength, pageCount: p.pageCount, createdAt: p.createdAt, data };
   });
+}
+
+/** Decode the image files of a parsed backup, checking each really is a supported image. */
+export function decodeBackupImages(backup: Backup): ImageAssetRecord[] {
+  return backup.images.map((m) => {
+    let data: ArrayBuffer;
+    try {
+      data = base64ToArrayBuffer(m.data);
+    } catch {
+      throw new ImportError(`The image “${m.name}” in the backup is damaged.`);
+    }
+    const s = sniffImage(data, `The image “${m.name}” in the backup`);
+    if (!s.ok || s.format === 'heic') throw new ImportError(s.ok ? `The image “${m.name}” in the backup is not usable.` : s.reason);
+    const width = m.width || s.width || 1;
+    const height = m.height || s.height || 1;
+    return { id: m.id, name: m.name, mime: m.mime, size: data.byteLength, width, height, data, createdAt: m.createdAt };
+  });
+}
+
+/** Image files that notebooks in the backup need but that are neither in the backup nor already stored. */
+export function missingImageIds(backup: Backup, existingImageIds: Set<string>): string[] {
+  const have = new Set([...existingImageIds, ...backup.images.map((m) => m.id)]);
+  return [...referencedImageIds(backup.notebooks.flatMap((n) => n.pages))].filter((id) => !have.has(id));
 }
 
 /** PDF ids that notebooks in the backup need but that are neither in the backup nor already stored. */
