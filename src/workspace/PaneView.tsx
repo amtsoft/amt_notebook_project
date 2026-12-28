@@ -10,6 +10,9 @@ import { pageLabel } from '../model/notebook';
 import { anchorAt, layoutPages, offsetFor, pageAt, pageDims } from '../model/pdf';
 import type { TableObject } from '../model/types';
 import { findPane, MAX_ZOOM, MIN_ZOOM } from '../model/workspace';
+import { anchorAtPoint, distance, midpoint, pinchPreview, pinchZoom, positionFromScroll, restoreScrollTop, scrollToAnchor, type Point, type ViewGeometry, type ZoomAnchor } from '../model/viewport';
+import { registerPositionFlusher } from './positions';
+import { beginPinch, endPinch } from './gestures';
 import * as A from '../state/actions';
 import { getState, setState, useApp } from '../state/store';
 import { TableBar } from '../table/TableBar';
@@ -53,37 +56,100 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
   const live = useRef({ layout, pages, pane, zoom });
   live.current = { layout, pages, pane, zoom };
 
+  // A saved position being restored: re-applied until the scroller can hold it
+  // (its content laid out), so an early measurement never replaces it with page 1.
+  const restoring = useRef<{ top: number; left: number; until: number } | null>(null);
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const pendingPinch = useRef<{ anchor: ZoomAnchor; point: Point } | null>(null);
+
+  /** Try to apply the pending restore; true once it holds (or there is none). */
+  const applyRestore = useCallback(() => {
+    const el = scroller.current;
+    const r = restoring.current;
+    if (!el || !r) return true;
+    if (el.clientHeight === 0 || Date.now() > r.until) {
+      if (Date.now() > r.until) restoring.current = null;
+      return !restoring.current;
+    }
+    el.scrollTop = r.top;
+    el.scrollLeft = r.left;
+    const maxTop = el.scrollHeight - el.clientHeight;
+    // Held, or legitimately clamped because the content ends sooner.
+    if (Math.abs(el.scrollTop - r.top) <= 2 || (r.top > maxTop && el.scrollTop >= maxTop - 2)) {
+      restoring.current = null;
+      return true;
+    }
+    return false;
+  }, []);
+
+  /** Save the pane's page, the offset from it and the scroll position, together. */
+  const commitPosition = useCallback(() => {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    const el = scroller.current;
+    const { layout: lay, pages: pg, pane: p } = live.current;
+    if (!el || !p || !pg.length || restoring.current) return;
+    // A navigation request has set the destination but the pane has not scrolled there yet:
+    // the scroll position on screen is stale, so it must not replace the requested page.
+    if (A.hasPendingNav(paneId)) return;
+    const pos = positionFromScroll(lay, el.scrollTop, el.clientHeight);
+    const page = pg[pos.index];
+    if (!page) return;
+    A.updatePane(paneId, { pageId: page.id, pageOffset: pos.pageOffset, scrollTop: el.scrollTop, scrollLeft: el.scrollLeft });
+  }, [paneId]);
+
   const measure = useCallback(() => {
     rafId.current = 0;
     const el = scroller.current;
     const { layout: lay, pages: pg, pane: p } = live.current;
     if (!el || !p || !pg.length) return;
+    if (!applyRestore()) return; // not laid out yet: keep the saved position
     const st = el.scrollTop, vh = el.clientHeight;
     const first = Math.max(0, pageAt(lay, st));
     const last = Math.max(first, pageAt(lay, st + vh));
     setVis((v) => (v.first === first && v.last === last ? v : { first, last }));
-    const current = Math.max(0, pageAt(lay, st + vh * 0.35));
-    if (pg[current] && pg[current].id !== p.pageId) A.updatePane(paneId, { pageId: pg[current].id });
-  }, [paneId]);
+    // A new current page is saved at once, with its offset, so page and position never disagree.
+    const current = positionFromScroll(lay, st, vh).index;
+    if (pg[current] && pg[current].id !== p.pageId) commitPosition();
+  }, [applyRestore, commitPosition]);
 
   const onScroll = () => {
     if (!rafId.current) rafId.current = requestAnimationFrame(measure);
+    // Finer movement within a page is saved after a short pause (and at once on hide/unload).
     if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      const el = scroller.current;
-      if (el) A.updatePane(paneId, { scrollTop: Math.round(el.scrollTop), scrollLeft: Math.round(el.scrollLeft) });
-    }, 250);
+    saveTimer.current = setTimeout(commitPosition, 150);
   };
 
-  // Restore the saved scroll position once, when the pane mounts.
+  // Unload, hiding the app and navigation ask every pane for its exact position.
+  useEffect(() => registerPositionFlusher(commitPosition), [commitPosition]);
+
+  // The user takes over: stop re-applying a saved position.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const stop = () => (restoring.current = null);
+    const opts = { passive: true, capture: true } as const;
+    el.addEventListener('wheel', stop, opts);
+    el.addEventListener('touchstart', stop, opts);
+    el.addEventListener('pointerdown', stop, opts);
+    el.addEventListener('keydown', stop, opts);
+    return () => {
+      el.removeEventListener('wheel', stop, opts);
+      el.removeEventListener('touchstart', stop, opts);
+      el.removeEventListener('pointerdown', stop, opts);
+      el.removeEventListener('keydown', stop, opts);
+    };
+  }, []);
+
+  // Restore the saved position when the pane mounts or shows another notebook.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !pane) return;
     const idx = pages.findIndex((p) => p.id === pane.pageId);
-    if (pane.scrollTop > 0) {
-      el.scrollTop = pane.scrollTop;
-      el.scrollLeft = pane.scrollLeft;
-    } else if (idx > 0) el.scrollTop = layout.tops[idx];
+    const top = restoreScrollTop(layout, idx < 0 ? 0 : idx, pane, el.clientHeight);
+    restoring.current = { top, left: pane.scrollLeft, until: Date.now() + 3000 };
     measure();
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -92,28 +158,39 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
     };
   }, [pane?.notebookId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Save the exact scroll position when the pane unmounts (e.g. switching tabs).
-  useEffect(() => {
-    const el = scroller.current;
-    return () => {
-      if (el && live.current.pane) A.updatePane(paneId, { scrollTop: Math.round(el.scrollTop), scrollLeft: Math.round(el.scrollLeft) });
-    };
-  }, [paneId]);
+  // Save the exact position when the pane unmounts (e.g. switching tabs).
+  useEffect(() => () => commitPosition(), [commitPosition]);
 
   // Keep the visual centre stable while zooming: anchor on page index + fraction.
+  // After a pinch, the content under the fingers' midpoint is kept there instead.
   const prevLayout = useRef(layout);
   useLayoutEffect(() => {
     const el = scroller.current;
     const prev = prevLayout.current;
     prevLayout.current = layout;
     if (!el || prev === layout || prev.tops.length !== layout.tops.length || prev.total === layout.total) return;
-    const vh = el.clientHeight, vw = el.clientWidth;
-    const anchor = anchorAt(prev, el.scrollTop + vh / 2);
-    const fx = (el.scrollLeft + vw / 2) / Math.max(1, prev.maxWidth + 48);
-    el.scrollTop = offsetFor(layout, anchor) - vh / 2;
-    el.scrollLeft = fx * (layout.maxWidth + 48) - vw / 2;
+    restoring.current = null;
+    const pinch = pendingPinch.current;
+    pendingPinch.current = null;
+    if (pinch && pagesRef.current) {
+      const r = el.getBoundingClientRect();
+      const pos = scrollToAnchor(
+        { layout, zoom: live.current.zoom, left: r.left, top: r.top, pagesLeft: pagesRef.current.offsetLeft, pagesTop: pagesRef.current.offsetTop, pagesWidth: pagesRef.current.offsetWidth, label: LABEL },
+        pinch.anchor,
+        pinch.point,
+      );
+      el.scrollTop = pos.scrollTop;
+      el.scrollLeft = pos.scrollLeft;
+    } else {
+      const vh = el.clientHeight, vw = el.clientWidth;
+      const anchor = anchorAt(prev, el.scrollTop + vh / 2);
+      const fx = (el.scrollLeft + vw / 2) / Math.max(1, prev.maxWidth + 48);
+      el.scrollTop = offsetFor(layout, anchor) - vh / 2;
+      el.scrollLeft = fx * (layout.maxWidth + 48) - vw / 2;
+    }
     measure();
-  }, [layout, measure]);
+    commitPosition();
+  }, [layout, measure, commitPosition]);
 
   // Re-measure when the notebook's page count changes or the pane resizes.
   useEffect(() => {
@@ -127,15 +204,21 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
     return () => ro.disconnect();
   }, [measure]);
 
-  // Navigation requests (sidebar, search, page buttons).
+  // Navigation requests (sidebar, search, page buttons). Each is applied once and
+  // then removed, so showing the tab again later does not jump back to it. A
+  // request made while the pane is not on screen waits here until it mounts.
   useEffect(() => {
     if (!nav) return;
     const el = scroller.current;
+    if (!el) return;
     const idx = live.current.pages.findIndex((p) => p.id === nav.pageId);
-    if (!el || idx < 0) return;
+    A.consumeNav(paneId, nav.nonce); // the page may also have been deleted meanwhile
+    if (idx < 0) return;
+    restoring.current = null;
     el.scrollTo({ top: live.current.layout.tops[idx] - 6, behavior: 'auto' });
     if (nav.highlight) setFlash({ pageId: nav.pageId, flash: { ...nav.highlight, nonce: nav.nonce } });
     measure();
+    commitPosition();
   }, [nav?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Ctrl/Cmd + wheel (and trackpad pinch) zooms this pane.
@@ -151,6 +234,117 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, [paneId]);
+
+  // Two-finger pinch on touch screens zooms this pane about the fingers' midpoint.
+  // Touch events (not pointer events) are used so the browser cannot take the
+  // fingers over for scrolling mid-gesture, and so an Apple Pencil
+  // (touchType "stylus") is never counted as a finger. While pinching, the page
+  // column is only transformed with CSS; the zoom is applied once, at the end.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    type Pinch = { ids: [number, number]; d0: number; m0: Point; last: Point; z0: number; z: number; anchor: ZoomAnchor; pagesRect: DOMRect };
+    let g: Pinch | null = null;
+    const pt = (t: Touch): Point => ({ x: t.clientX, y: t.clientY });
+    const fingers = (list: TouchList) => Array.from(list).filter((t) => (t as Touch & { touchType?: string }).touchType !== 'stylus' && el.contains(t.target as Node));
+    const pagesEl = () => pagesRef.current;
+
+    const begin = (a: Touch, b: Touch) => {
+      const pages = pagesEl();
+      if (!pages || !live.current.pane) return;
+      restoring.current = null;
+      const r = el.getBoundingClientRect();
+      const m0 = midpoint(pt(a), pt(b));
+      const z0 = live.current.zoom;
+      const geom: ViewGeometry = {
+        layout: live.current.layout, zoom: z0, scrollLeft: el.scrollLeft, scrollTop: el.scrollTop, left: r.left, top: r.top,
+        pagesLeft: pages.offsetLeft, pagesTop: pages.offsetTop, pagesWidth: pages.offsetWidth, label: LABEL,
+      };
+      g = { ids: [a.identifier, b.identifier], d0: Math.max(1, distance(pt(a), pt(b))), m0, last: m0, z0, z: z0, anchor: anchorAtPoint(geom, m0), pagesRect: pages.getBoundingClientRect() };
+      pages.style.willChange = 'transform';
+      beginPinch(paneId);
+    };
+    const preview = (list: TouchList) => {
+      if (!g) return;
+      const a = Array.from(list).find((t) => t.identifier === g!.ids[0]);
+      const b = Array.from(list).find((t) => t.identifier === g!.ids[1]);
+      const pages = pagesEl();
+      if (!a || !b || !pages) return;
+      g.z = pinchZoom(g.z0, g.d0, distance(pt(a), pt(b)), MIN_ZOOM, MAX_ZOOM);
+      g.last = midpoint(pt(a), pt(b));
+      const css = pinchPreview(g.m0, g.last, g.z / g.z0, g.pagesRect);
+      pages.style.transformOrigin = css.origin;
+      pages.style.transform = css.transform;
+    };
+    const finish = (commit: boolean) => {
+      const p = g;
+      g = null;
+      const pages = pagesEl();
+      if (pages) {
+        pages.style.transform = '';
+        pages.style.transformOrigin = '';
+        pages.style.willChange = '';
+      }
+      if (!p) return;
+      endPinch();
+      if (!commit) return; // cancelled: back to exactly where it was
+      if (p.z === p.z0) {
+        // Only panned: same layout, scroll so the content follows the fingers.
+        const r = el.getBoundingClientRect();
+        const pos = scrollToAnchor(
+          { layout: live.current.layout, zoom: p.z0, left: r.left, top: r.top, pagesLeft: pages?.offsetLeft ?? 0, pagesTop: pages?.offsetTop ?? 0, pagesWidth: pages?.offsetWidth ?? 0, label: LABEL },
+          p.anchor,
+          p.last,
+        );
+        el.scrollTop = pos.scrollTop;
+        el.scrollLeft = pos.scrollLeft;
+        commitPosition();
+        return;
+      }
+      pendingPinch.current = { anchor: p.anchor, point: p.last };
+      A.updatePane(paneId, { zoom: p.z });
+    };
+
+    const onStart = (e: TouchEvent) => {
+      if (g) {
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
+      const f = fingers(e.touches);
+      if (f.length >= 2) {
+        if (e.cancelable) e.preventDefault();
+        begin(f[0], f[1]);
+      }
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!g) return;
+      if (e.cancelable) e.preventDefault();
+      preview(e.touches);
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (!g) return;
+      if (e.type === 'touchcancel') return finish(false);
+      const ids = new Set(Array.from(e.touches).map((t) => t.identifier));
+      if (!ids.has(g.ids[0]) || !ids.has(g.ids[1])) finish(true);
+    };
+    // Safari's own page zoom must not start on the notebook surface.
+    const onGesture = (e: Event) => e.preventDefault();
+    el.addEventListener('touchstart', onStart, { passive: false });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd);
+    el.addEventListener('touchcancel', onEnd);
+    el.addEventListener('gesturestart', onGesture);
+    el.addEventListener('gesturechange', onGesture);
+    return () => {
+      finish(false);
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+      el.removeEventListener('gesturestart', onGesture);
+      el.removeEventListener('gesturechange', onGesture);
+    };
+  }, [paneId, commitPosition]);
 
   // Select an object that was just inserted from the toolbar.
   useEffect(() => {
@@ -293,7 +487,7 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
         />
       )}
       <div ref={scroller} className={`pane-scroller${tool !== 'select' && !pane.locked ? ' ink-mode' : ''}`} onScroll={onScroll}>
-        <div className="pages" style={{ width: layout.maxWidth + 48, paddingTop: PAD }}>
+        <div ref={pagesRef} className="pages" style={{ width: layout.maxWidth + 48, paddingTop: PAD }}>
           {pages.map((p, i) => (
             <div key={p.id} className="page-slot" style={{ height: layout.heights[i] }}>
               <div className="page-label">
@@ -348,7 +542,7 @@ function notebookSwitchMenu(paneId: string, currentId: string): MenuItem[] {
       checked: n.id === currentId,
       onSelect: () => {
         if (n.id === currentId) return;
-        A.updatePane(paneId, { notebookId: n.id, pageId: n.pages[0]?.id ?? null, scrollTop: 0, scrollLeft: 0 });
+        A.updatePane(paneId, { notebookId: n.id, pageId: n.pages[0]?.id ?? null, scrollTop: 0, scrollLeft: 0, pageOffset: 0 });
         A.updateNotebook(n.id, (x) => ({ ...x, lastOpenedAt: Date.now() }), false);
       },
     })),

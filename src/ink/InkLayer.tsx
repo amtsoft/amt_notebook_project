@@ -9,6 +9,7 @@
  * Pointer moves never touch React state: points are collected in refs and
  * drawn on the next animation frame. Only the finished stroke is committed.
  */
+import { isPinching } from '../workspace/gestures';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { newId } from '../model/ids';
 import { clientToPage, simplifyPoints, strokesHitAlong } from '../model/ink';
@@ -142,6 +143,8 @@ export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, t
   const onPointerDown = (e: React.PointerEvent) => {
     if (!tool || tool === 'select') return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    // Fingers belong to the pinch while one is in progress (a Pencil keeps drawing).
+    if (e.pointerType === 'touch' && isPinching()) return;
     // A second finger while drawing with touch is probably a gesture: abandon the stroke.
     if (active.current) {
       if (active.current.pointerType === 'touch' && e.pointerType === 'touch') cancelActive();
@@ -271,6 +274,14 @@ export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, t
     onStroke(stroke);
   };
 
+  // A pinch started (possibly from a finger that is drawing here): abandon an unfinished touch stroke.
+  useEffect(() => {
+    const onPinch = () => {
+      if (active.current?.pointerType === 'touch') cancelActive();
+    };
+    window.addEventListener('notebook:pinch-start', onPinch);
+    return () => window.removeEventListener('notebook:pinch-start', onPinch);
+  });
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
   const drawing = !!tool && tool !== 'select';

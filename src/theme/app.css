@@ -382,6 +382,9 @@ kbd {
 .pane-nav { display: inline-flex; align-items: center; }
 .page-picker { min-width: 54px; font-variant-numeric: tabular-nums; }
 .pane-scroller { flex: 1; min-height: 0; overflow: auto; position: relative; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* Pinch on the notebook zooms the pane (PaneView), not the browser page; one-finger panning stays native.
+   Browser zoom keeps working everywhere else (toolbars, library). */
+.pane-scroller { touch-action: pan-x pan-y; }
 .pages { margin: 0 auto; padding: 0 24px 40px; min-width: 100%; display: flex; flex-direction: column; align-items: center; }
 .page-slot { display: flex; flex-direction: column; align-items: center; flex: none; }
 .page-label { height: 22px; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); align-self: stretch; justify-content: center; }

@@ -16,7 +16,7 @@ import { acquireDocument, extractText, openPdfBytes, PdfError, readPageSizes, re
 import { allPdfIds, deletePdfIfUnused, ensureSpaceFor, getPdfRecord, loadAllPdfText, savePdfFile, savePdfText, StorageFullError } from '../persistence/pdfStore';
 import type { Collection, CoverColor, Notebook, Page, PaperTemplateId, Workspace } from '../model/types';
 import * as WS from '../model/workspace';
-import { attachDb, markCollectionsDirty, markNotebookDeleted, markNotebookDirty, markToolsDirty, markWorkspaceDirty, flush } from '../persistence/autosave';
+import { attachDb, markCollectionsDirty, markNotebookDeleted, markNotebookDirty, markToolsDirty, markWorkspaceDirty, flush, newerWorkspace, readWorkspaceSnapshot, saveWorkspaceSoon } from '../persistence/autosave';
 import { NotebookDb } from '../persistence/db';
 import { createSeed } from '../persistence/seed';
 import type { SearchHit } from '../search/search';
@@ -91,7 +91,9 @@ async function boot(factory?: IDBFactory) {
     const folders = F.sanitizeFolders(Array.isArray(stored.meta.folders) ? (stored.meta.folders as Folder[]) : [], new Set(collectionsLoaded.map((c) => c.id)));
     const notebooks = Object.fromEntries(stored.notebooks.map((n) => [n.id, F.sanitizeNotebookFolder(n, folders)]));
     const savedTools = stored.meta.tools as { tools?: Partial<ToolSettings>; library?: { layout?: 'grid' | 'list'; sort?: SortKey } } | undefined;
-    const workspace = WS.sanitizeWorkspace((stored.meta.workspace as Workspace) ?? WS.emptyWorkspace(), notebooks);
+    // The unload copy (localStorage) can be newer than IndexedDB when the page closed mid-save.
+    const savedWorkspace = newerWorkspace(stored.meta.workspace as Workspace | undefined, readWorkspaceSnapshot());
+    const workspace = WS.sanitizeWorkspace(savedWorkspace ?? WS.emptyWorkspace(), notebooks);
     setState((s) => ({
       ready: true,
       notebooks,
@@ -480,7 +482,7 @@ export function deletePage(nbId: string, pageId: string) {
   // Move any pane that showed the deleted page to its neighbour.
   const fallback = r.value.pages[Math.max(0, idx - 1)].id;
   let ws = getState().workspace;
-  for (const t of ws.tabs) for (const p of t.panes) if (p.pageId === pageId) ws = WS.updatePane(ws, p.id, { pageId: fallback });
+  for (const t of ws.tabs) for (const p of t.panes) if (p.pageId === pageId) ws = WS.updatePane(ws, p.id, { pageId: fallback, pageOffset: 0 });
   setWorkspace(ws);
   notify('Page deleted');
 }
@@ -559,8 +561,26 @@ let navNonce = 0;
 export function navigatePane(paneId: string, pageId: string, highlight?: NavRequest['highlight']) {
   const req: NavRequest = { pageId, nonce: ++navNonce, highlight };
   setState((s) => ({ nav: { ...s.nav, [paneId]: req } }));
-  wsOp((ws) => WS.setActivePane(WS.updatePane(ws, paneId, { pageId }), paneId));
+  // Page and offset change together (the pane scrolls to the page top), so they never disagree.
+  wsOp((ws) => WS.setActivePane(WS.updatePane(ws, paneId, { pageId, pageOffset: -6 }), paneId));
+  saveWorkspaceSoon();
 }
+
+/**
+ * A pane has applied its navigation request: remove it, so it is never applied
+ * again (e.g. when the tab is shown again later). A newer request is kept.
+ */
+export function consumeNav(paneId: string, nonce: number) {
+  const cur = getState().nav[paneId];
+  if (!cur || cur.nonce !== nonce) return;
+  setState((s) => {
+    const { [paneId]: _done, ...rest } = s.nav;
+    return { nav: rest };
+  });
+}
+
+/** Is a navigation request waiting to be applied by this pane? */
+export const hasPendingNav = (paneId: string) => !!getState().nav[paneId];
 
 export function goToSearchHit(hit: SearchHit) {
   const nb = getState().notebooks[hit.notebookId];

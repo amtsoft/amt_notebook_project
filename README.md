@@ -87,8 +87,13 @@ Everything in them can be edited or deleted.
   "bookmarked only" filter), change the paper, duplicate, reorder and delete pages.
   To reorder, drag a thumbnail or use Move up / Move down. Deleting a page asks for confirmation.
 * Pages scroll continuously with paper backgrounds. Only pages near the viewport are rendered.
-* Zoom from 25% to 300% with the toolbar, presets, Fit width, Ctrl/⌘ + / −, or Ctrl/⌘ + wheel
-  (trackpad pinch).
+* Zoom from 25% to 300% with the toolbar, presets, Fit width, Ctrl/⌘ + / −, Ctrl/⌘ + wheel
+  (trackpad pinch), or **two-finger pinch on touch screens (0.5)**. A pinch zooms the pane it
+  started in, about the point between the fingers, and pans with the fingers while pinching. The
+  pages are only scaled visually during the gesture; the new zoom is applied once, at the end. An
+  Apple Pencil is never counted as a finger, so it keeps drawing while fingers pinch. If a finger
+  stroke (or an eraser or object drag by finger) turns into a pinch, it is abandoned and nothing is
+  drawn or changed. Browser zoom still works outside the notebook pages (toolbars, library).
 
 ### Tabs, split views and reference mode
 * Each tab remembers its notebook, page, scroll position and zoom.
@@ -110,6 +115,12 @@ Everything in them can be edited or deleted.
 * **Reference mode** (lock button or L) allows scrolling, zooming and navigation but blocks ink
   and table edits.
 * Tabs, splits, pane sizes, pages, scroll positions and zoom are all restored after a refresh.
+  Since 0.5 each pane saves its page together with the offset from that page's top, so a reload
+  reopens exactly where you were even right after navigating, and a deleted page or notebook
+  falls back safely to the first page. A navigation request (page picker, sidebar, search) is
+  applied once and then discarded, so showing a tab again never jumps back to an old target; and
+  until a pane has scrolled to a requested page, its stale on-screen position is never saved over
+  the destination. A request for a pane in a hidden tab waits until that tab is shown.
 
 ### Handwriting
 * Pen, highlighter, eraser, and a select/navigate mode.
@@ -271,7 +282,14 @@ opened a cell but didn't change it never overwrites a value saved from the other
 ### Saving
 * Edits save automatically to IndexedDB. The status bar shows *Unsaved changes*, *Saving…*,
   *Saved* or an error with a **Retry** button.
-* Workspace layout is saved separately from notebook content.
+* Workspace layout is saved separately from notebook content (navigating never rewrites a
+  notebook). Since 0.5 it is written about 150 ms after you stop scrolling or right after
+  navigating, and a small copy is also kept synchronously in `localStorage` (key
+  `amt-notebook:workspace`) whenever the app is hidden or closed, because browsers (Safari in
+  particular) don't reliably finish IndexedDB writes during unload. The newer of the two copies
+  is used at start-up. Notebook content still saves after a 0.5 s pause and when the app is
+  hidden; an edit made a fraction of a second before the tab is force-closed can still be lost,
+  as with any browser app.
 * If browser storage can't be opened (for example in some private-browsing modes), a banner
   explains that nothing will be saved. You can still use the app and export a backup.
 
@@ -307,9 +325,23 @@ backups still import. Folders (0.3) and the backup scope (0.4) are optional fiel
 
 ## Tests
 
-`npm test` runs 137 unit tests (Vitest). `npm run test:browser` runs 49 browser scenarios with
+`npm test` runs 147 unit tests (Vitest). `npm run test:browser` runs 60 browser scenarios with
 Playwright, each twice: against the dev server (React Strict Mode) and against the production
-build, so 98 runs in total.
+build, so 120 runs in total.
+
+New in 0.5: 10 unit tests for saving and restoring a pane position (page plus offset, older saves
+without an offset, invalid pages) and pinch maths (distance, midpoint, clamping, anchoring the
+content under the fingers). 8 browser scenarios: rapid navigation and a scroll followed by an
+immediate reload at 150% zoom; several tabs and split panes each restoring notebook, page, offset
+and zoom plus the active tab and pane; damaged saved data (unknown page, deleted notebook);
+navigation never rewriting notebook records while edits still save across a reload; pinch
+direction, limits and midpoint stability; two-finger panning, cancellation and saving the zoom;
+per-pane pinches in split view; and finger strokes that become pinches leaving no ink, with pen
+input and Ctrl + wheel unchanged; plus navigation requests: the requested page (not the old
+on-screen one) is what gets saved if the app is hidden before the pane scrolls, a handled request
+is not replayed when its tab is shown again, and a request for a hidden tab waits for it and
+applies once. Touch is simulated with real touch events through the Chrome
+DevTools Protocol; Safari and the Apple Pencil cannot be emulated here.
 
 New in 0.4: 31 unit tests for folders without collections, assigning collections later, moving
 subtrees between collections, deleting collections, search scopes, full-library backups with one
@@ -371,8 +403,6 @@ automation.
 
 These were left out on purpose to keep the first build reliable:
 
-* **Touch pinch-to-zoom** inside panes. Use the zoom buttons or presets; trackpad pinch and
-  Ctrl + wheel do work.
 * **Palm rejection / pen-only drawing.** Any pointer draws while a drawing tool is active. Native
   Apple Pencil latency isn't claimed.
 * **Lasso selection** of ink.

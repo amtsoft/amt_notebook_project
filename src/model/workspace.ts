@@ -180,14 +180,20 @@ export function sanitizeWorkspace(ws: Workspace, notebooks: Record<string, Noteb
       .map((p) => {
         const nb = notebooks[p.notebookId];
         const pageOk = nb.pages.some((pg) => pg.id === p.pageId);
-        return {
+        const offset = Number(p.pageOffset);
+        // A deleted page falls back to the start of the first page; the saved offset belonged to the old page.
+        const pane: WorkspacePane = {
           ...p,
           pageId: pageOk ? p.pageId : nb.pages[0]?.id ?? null,
           zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Number(p.zoom) || 1)),
-          scrollTop: pageOk ? p.scrollTop || 0 : 0,
-          scrollLeft: p.scrollLeft || 0,
+          scrollTop: pageOk ? Math.max(0, Number(p.scrollTop) || 0) : 0,
+          scrollLeft: Math.max(0, Number(p.scrollLeft) || 0),
           locked: !!p.locked,
         };
+        if (pageOk && p.pageOffset !== undefined && Number.isFinite(offset)) pane.pageOffset = offset;
+        else if (!pageOk) pane.pageOffset = 0;
+        else delete pane.pageOffset;
+        return pane;
       })
       .slice(0, MAX_PANES);
     if (!panes.length) continue;

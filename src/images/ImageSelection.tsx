@@ -39,16 +39,21 @@ function track(e: React.PointerEvent, move: (dx: number, dy: number, ev: Pointer
   const sx = e.clientX, sy = e.clientY, id = e.pointerId;
   (e.currentTarget as Element).setPointerCapture?.(id);
   const mv = (ev: PointerEvent) => ev.pointerId === id && move(ev.clientX - sx, ev.clientY - sy, ev);
-  const up = (ev: PointerEvent) => {
-    if (ev.pointerId !== id) return;
+  const isTouch = e.pointerType === 'touch';
+  const stop = (ok: boolean) => {
     window.removeEventListener('pointermove', mv);
     window.removeEventListener('pointerup', up);
     window.removeEventListener('pointercancel', up);
-    end(ev.type === 'pointerup');
+    window.removeEventListener('notebook:pinch-start', onPinch);
+    end(ok);
   };
+  const up = (ev: PointerEvent) => ev.pointerId === id && stop(ev.type === 'pointerup');
+  // A second finger turned this touch into a pinch: abandon the gesture unchanged.
+  const onPinch = () => isTouch && stop(false);
   window.addEventListener('pointermove', mv);
   window.addEventListener('pointerup', up);
   window.addEventListener('pointercancel', up);
+  window.addEventListener('notebook:pinch-start', onPinch);
 }
 
 export function ImageSelection({ obj, zoom, page, sel, onCommit }: Props) {

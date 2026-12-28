@@ -106,16 +106,24 @@ export function startObjectDrag(o: DragOptions) {
     o.guides.set(guides);
     o.onPreview(r);
   };
-  const end = (ev: PointerEvent) => {
-    if (ev.pointerId !== pointerId) return;
+  const isTouch = o.e.pointerType === 'touch';
+  const stop = (result: Rect | null) => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', end);
     window.removeEventListener('pointercancel', end);
+    window.removeEventListener('notebook:pinch-start', onPinch);
     o.guides.set([]);
-    // A cancelled pointer (e.g. the system took over the touch) changes nothing.
-    o.onEnd(ev.type === 'pointerup' ? last : null);
+    o.onEnd(result);
   };
+  const end = (ev: PointerEvent) => {
+    if (ev.pointerId !== pointerId) return;
+    // A cancelled pointer (e.g. the system took over the touch) changes nothing.
+    stop(ev.type === 'pointerup' ? last : null);
+  };
+  // A second finger turned this touch into a pinch: abandon the drag.
+  const onPinch = () => isTouch && stop(null);
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', end);
   window.addEventListener('pointercancel', end);
+  window.addEventListener('notebook:pinch-start', onPinch);
 }

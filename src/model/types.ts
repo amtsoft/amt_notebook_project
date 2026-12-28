@@ -274,6 +274,12 @@ export interface WorkspacePane {
   /** Scroll offset in screen pixels at the pane's zoom. */
   scrollTop: number;
   scrollLeft: number;
+  /**
+   * 0.5: scrollTop minus the top of `pageId`'s slot (screen px at this zoom).
+   * Saved together with pageId, so the two always agree; restoring uses them
+   * rather than the raw scrollTop. Absent in older saves.
+   */
+  pageOffset?: number;
   zoom: number;
   /** Reference mode: navigation allowed, edits blocked. */
   locked: boolean;
@@ -291,6 +297,8 @@ export interface Workspace {
   version: 1;
   tabs: OpenTab[];
   activeTabId: Id | null;
+  /** 0.5: when this copy was saved (used to pick the newer of the IndexedDB and unload copies). */
+  savedAt?: number;
 }
 
 /* ------------------------------------------------------------------ Results */
