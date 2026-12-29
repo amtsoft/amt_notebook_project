@@ -375,10 +375,11 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
     else setSelectedImage(null, paneId);
   }, [selection, paneId, pane?.notebookId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Clear selection when the tool changes away from select.
+  // Clear selection when the tool changes away from select, or the pane becomes read-only
+  // (closing table editing, the crop editor and image handles).
   useEffect(() => {
-    if (tool !== 'select') setSelection(null);
-  }, [tool]);
+    if (tool !== 'select' || pane?.locked) setSelection(null);
+  }, [tool, pane?.locked]);
 
   const onSelection = useCallback((pageId: string, sel: ObjectSelection) => setSelection(sel ? { pageId, sel } : null), []);
   const activate = useCallback(() => {
@@ -447,16 +448,32 @@ export function PaneView({ tabId, paneId, isActive, isSplit, collapsed }: Props)
           </button>
         </span>
         <span className="spacer" />
-        {pane.locked && <span className="badge lavender">Reference</span>}
-        <button
-          className="btn icon flat"
-          aria-pressed={pane.locked}
-          aria-label={pane.locked ? 'Unlock pane (allow editing)' : 'Lock pane for reading'}
-          title={pane.locked ? 'Unlock pane (L)' : 'Reference mode: lock for reading (L)'}
-          onClick={() => A.updatePane(paneId, { locked: !pane.locked })}
-        >
-          <Icon name={pane.locked ? 'lock' : 'unlock'} />
-        </button>
+        {pane.locked ? (
+          <>
+            <span className="badge lavender read-only-badge" title="This pane is read-only: you can read, scroll, zoom and navigate, but not change anything here">
+              <Icon name="lock" size={11} /> Read-only
+            </span>
+            <button
+              className="btn flat enable-editing"
+              aria-pressed={true}
+              aria-label="Enable editing in this pane"
+              title="Enable editing in this pane (L)"
+              onClick={() => A.setPaneLocked(paneId, false)}
+            >
+              <Icon name="unlock" /> <span>Enable editing</span>
+            </button>
+          </>
+        ) : (
+          <button
+            className="btn icon flat"
+            aria-pressed={false}
+            aria-label="Make this pane read-only"
+            title="Read-only: read and navigate without changing anything here (L)"
+            onClick={() => A.setPaneLocked(paneId, true)}
+          >
+            <Icon name="unlock" />
+          </button>
+        )}
         {isSplit && (
           <>
             <button

@@ -57,7 +57,7 @@ export function StatusBar() {
             {nb.pages[idx]?.title ? ` · ${pageLabel(nb, pane.pageId)}` : ''}
           </span>
           {tab && tab.panes.length > 1 && <span className="status-cell">Split view · {tab.panes.findIndex((p) => p.id === pane.id) === 0 ? 'left' : 'right'} pane active</span>}
-          {pane.locked && <span className="status-cell"><Icon name="lock" size={12} /> Reference mode</span>}
+          {pane.locked && <span className="status-cell"><Icon name="lock" size={12} /> Read-only</span>}
           <span className="status-cell">{TOOL_NAMES[tool]}</span>
           <span className="status-cell">{Math.round(pane.zoom * 100)}%</span>
         </>

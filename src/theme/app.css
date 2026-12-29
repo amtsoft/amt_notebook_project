@@ -656,3 +656,14 @@ kbd {
 .crop-handle.s { left: 50%; top: 100%; cursor: ns-resize; }
 .crop-handle.sw { left: 0; top: 100%; cursor: nesw-resize; }
 .crop-handle.w { left: 0; top: 50%; cursor: ew-resize; }
+
+/* ================================================================ toolbar visibility and read-only panes (0.6) */
+/* Stays at the right edge even when many tabs make the row scroll. */
+.hidden-toolbar-controls {
+  display: flex; align-items: center; gap: 2px; padding: 0 6px 0 4px; flex: none; align-self: stretch;
+  position: sticky; right: -6px; background: var(--surface-chrome); box-shadow: -8px 0 8px -8px rgba(0, 0, 0, 0.15);
+}
+.btn.show-toolbar { gap: 4px; min-height: 30px; padding: 0 10px; }
+.read-only-badge { display: inline-flex; align-items: center; gap: 3px; }
+.btn.enable-editing { gap: 4px; font-size: 12px; padding: 0 8px; min-height: 28px; }
+.pane.locked .pane-scroller { cursor: default; }

@@ -5,7 +5,9 @@
  */
 import { Fragment } from 'react';
 import type { Notebook, OpenTab } from '../model/types';
-import { MAX_PANES } from '../model/workspace';
+import { activePane, MAX_PANES } from '../model/workspace';
+import { canRedo, canUndo } from '../state/history';
+import { focusSearch } from '../editor/focusSearch';
 import * as A from '../state/actions';
 import { getState, useApp } from '../state/store';
 import { Icon } from '../ui/Icon';
@@ -71,6 +73,7 @@ export function tabMenu(tab: OpenTab): MenuItem[] {
 
 export function TabBar() {
   const tabs = useApp((s) => s.workspace.tabs);
+  const toolbarHidden = useApp((s) => s.tools.toolbarHidden);
   const activeId = useApp((s) => s.workspace.activeTabId);
   const notebooks = useApp((s) => s.notebooks);
   const drag = useDrag();
@@ -165,6 +168,45 @@ export function TabBar() {
         <Icon name="plus" />
       </button>
       <div className="tabbar-fill">{drag && <span className="tabbar-hint">{drag.payload.kind === 'notebook' ? 'Drop on the tab row to open · hold over a tab to split' : ''}</span>}</div>
+      {toolbarHidden && <HiddenToolbarControls />}
+    </div>
+  );
+}
+
+/**
+ * While the main toolbar is hidden: a labelled Show toolbar button, and a small
+ * menu with the essentials that would otherwise be out of reach without a
+ * keyboard (undo/redo, library, sidebar, search). Drawing tools are not
+ * duplicated here; the tool, colour and width chosen before hiding stay active.
+ */
+function HiddenToolbarControls() {
+  const pane = useApp((s) => activePane(s.workspace));
+  const sidebarOpen = useApp((s) => s.sidebarOpen);
+  useApp((s) => s.historyVersion);
+  const nbId = pane?.notebookId;
+  const menu = (): MenuItem[] => [
+    { label: 'Undo', icon: 'undo', shortcut: 'Ctrl Z', disabled: !canUndo(nbId) || !!pane?.locked, onSelect: () => nbId && A.undo(nbId) },
+    { label: 'Redo', icon: 'redo', shortcut: 'Ctrl Shift Z', disabled: !canRedo(nbId) || !!pane?.locked, onSelect: () => nbId && A.redo(nbId) },
+    'separator',
+    { label: 'Library', icon: 'books', onSelect: A.showLibrary },
+    { label: sidebarOpen ? 'Hide sidebar' : 'Show sidebar', icon: 'sidebar', onSelect: A.toggleSidebar },
+    { label: 'Search…', icon: 'search', shortcut: 'Ctrl K', onSelect: focusSearch },
+    'separator',
+    {
+      label: pane?.locked ? 'Enable editing (active pane)' : 'Make active pane read-only',
+      icon: pane?.locked ? 'unlock' : 'lock',
+      disabled: !pane,
+      onSelect: () => pane && A.setPaneLocked(pane.id, !pane.locked),
+    },
+  ];
+  return (
+    <div className="hidden-toolbar-controls">
+      <button className="btn icon flat" aria-label="More actions" title="Undo, library, sidebar, search…" onClick={(e) => openMenuAt(e.currentTarget, menu())}>
+        <Icon name="more" />
+      </button>
+      <button className="btn show-toolbar" aria-label="Show toolbar" title="Show the toolbar" onClick={() => A.setTools({ toolbarHidden: false })}>
+        <Icon name="toolbarShow" /> <span>Toolbar</span>
+      </button>
     </div>
   );
 }

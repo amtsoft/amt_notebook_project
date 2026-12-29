@@ -281,7 +281,7 @@ export interface WorkspacePane {
    */
   pageOffset?: number;
   zoom: number;
-  /** Reference mode: navigation allowed, edits blocked. */
+  /** Read-only (Reference mode): reading, navigation and zoom allowed; every change from this pane is refused. */
   locked: boolean;
 }
 

@@ -57,18 +57,19 @@ export const PageSurface = memo(function PageSurface(p: Props) {
   const gridSize = useApp((s) => s.tools.gridSize);
   const [guides, guideSink] = useGuideSink();
 
-  const commitObject = useCallback(
-    (o: PageObject, label: string) => A.editPage(notebookId, pageId, (pg) => replaceObject(pg, o), label),
-    [notebookId, pageId],
-  );
-  const onStroke = useCallback((s: InkStroke) => A.editPage(notebookId, pageId, (pg) => addStroke(pg, s), 'Draw'), [notebookId, pageId]);
-  const onErase = useCallback((ids: Set<string>) => A.editPage(notebookId, pageId, (pg) => removeStrokes(pg, ids), 'Erase'), [notebookId, pageId]);
+  // Every change made on this page is attributed to this pane, so a read-only pane
+  // refuses it even when another pane is active (and an editable pane is never
+  // blocked because a different, read-only pane happens to be active).
+  const edit = useCallback((fn: (pg: Page) => Page, label: string) => A.inPane(paneId, () => A.editPage(notebookId, pageId, fn, label)), [paneId, notebookId, pageId]);
+  const commitObject = useCallback((o: PageObject, label: string) => edit((pg) => replaceObject(pg, o), label), [edit]);
+  const onStroke = useCallback((s: InkStroke) => edit((pg) => addStroke(pg, s), 'Draw'), [edit]);
+  const onErase = useCallback((ids: Set<string>) => edit((pg) => removeStrokes(pg, ids), 'Erase'), [edit]);
   const onErasePartial = useCallback(
-    (repl: Map<string, InkStroke[]>) => A.editPage(notebookId, pageId, (pg) => touch({ ...pg, strokes: applyStrokeReplacements(pg.strokes, repl) }), 'Erase'),
-    [notebookId, pageId],
+    (repl: Map<string, InkStroke[]>) => edit((pg) => touch({ ...pg, strokes: applyStrokeReplacements(pg.strokes, repl) }), 'Erase'),
+    [edit],
   );
   const setSel = useCallback((s: ObjectSelection) => onSelection(pageId, s), [onSelection, pageId]);
-  const onImageCommit = useCallback((o: ImageObject, label: string) => commitImage(notebookId, pageId, o, label), [notebookId, pageId]);
+  const onImageCommit = useCallback((o: ImageObject, label: string) => A.inPane(paneId, () => commitImage(notebookId, pageId, o, label)), [paneId, notebookId, pageId]);
   const selectedImage =
     editable && selection?.kind === 'image' ? (page.objects.find((o) => o.id === selection.id && o.type === 'image') as ImageObject | undefined) : undefined;
 
@@ -101,8 +102,8 @@ export const PageSurface = memo(function PageSurface(p: Props) {
               selection={selection?.kind === 'table' && selection.sel.tableId === o.id ? selection.sel : null}
               flash={flash?.objectId === o.id ? flash : null}
               onSelectionChange={(s) => setSel(s ? { kind: 'table', sel: s } : null)}
-              onUpdate={(fn, label) => A.editTable(notebookId, pageId, o.id, fn, label)}
-              onCellCommit={(row, col, text) => A.setTableCellText(notebookId, pageId, o.id, row, col, text)}
+              onUpdate={(fn, label) => A.inPane(paneId, () => A.editTable(notebookId, pageId, o.id, fn, label))}
+              onCellCommit={(row, col, text) => A.inPane(paneId, () => A.setTableCellText(notebookId, pageId, o.id, row, col, text))}
             />
           ) : o.type === 'image' ? (
             <ImageView
@@ -125,7 +126,7 @@ export const PageSurface = memo(function PageSurface(p: Props) {
               onCommit={commitObject}
               onPositionMenu={(el) => openMenuAt(el, pageAlignMenu(notebookId, pageId, o.id))}
               onDelete={() => {
-                A.editPage(notebookId, pageId, (pg) => removeObject(pg, o.id), 'Delete text');
+                edit((pg) => removeObject(pg, o.id), 'Delete text');
                 setSel(null);
               }}
             />

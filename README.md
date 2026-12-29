@@ -87,6 +87,12 @@ Everything in them can be edited or deleted.
   "bookmarked only" filter), change the paper, duplicate, reorder and delete pages.
   To reorder, drag a thumbnail or use Move up / Move down. Deleting a page asks for confirmation.
 * Pages scroll continuously with paper backgrounds. Only pages near the viewport are rendered.
+* **Hide the toolbar (0.6)** with the ⌃ button at the right end of the toolbar, for more room
+  when reading or writing. The tab row then shows **Toolbar** (one tap brings it back) and a **⋯**
+  menu with Undo, Redo, Library, Show/Hide sidebar, Search and the active pane's read-only switch.
+  Editing stays available: the pen, highlighter or eraser, colour and width chosen before hiding
+  stay active. The setting is remembered (it starts visible). Hiding or showing it keeps each
+  pane's page, scroll position and zoom. Ctrl/⌘ K shows it again with the search box focused.
 * Zoom from 25% to 300% with the toolbar, presets, Fit width, Ctrl/⌘ + / −, Ctrl/⌘ + wheel
   (trackpad pinch), or **two-finger pinch on touch screens (0.5)**. A pinch zooms the pane it
   started in, about the point between the fingers, and pans with the fingers while pinching. The
@@ -112,8 +118,22 @@ Everything in them can be edited or deleted.
   reset the sizes.
 * Each pane can be closed, moved back to its own tab, or expanded temporarily to fill the
   workspace, which helps on small screens.
-* **Reference mode** (lock button or L) allows scrolling, zooming and navigation but blocks ink
-  and table edits.
+* **Read-only panes (0.6, formerly Reference mode).** The lock in each pane header (or the
+  toolbar's lock, or **L**) makes that pane read-only; **Enable editing** in the pane header (always
+  visible, also when the toolbar is hidden) switches it back. A *Read-only* badge in the pane
+  header and the status bar shows the mode. Each pane has its own mode, also when two panes show
+  the same notebook: it limits what the pane can do, it does not protect the notebook, so editing
+  in another, editable pane works and shows up everywhere. The mode is saved with the workspace.
+  A read-only pane still scrolls, zooms (buttons, Ctrl/⌘ + wheel, pinch), navigates, searches and
+  lets you select and copy text. Everything that would change the notebook from that pane is
+  refused, both in the interface and in the app's editing actions themselves: pen, highlighter
+  and both erasers (mouse, pen and touch), text and table editing, moving, resizing, rotating and
+  cropping objects, inserting and deleting, pasting and cutting, undo and redo, and page
+  operations (add, duplicate, delete, move, rename, paper, bookmarks). Turning read-only on during
+  an edit first saves text typed into a text box or table cell; an ink stroke or drag still in
+  progress is abandoned, and nothing already saved is touched. Notebook-level actions in the
+  library and sidebar notebook list (rename, move, favourite, trash) are not pane actions and are
+  not affected.
 * Tabs, splits, pane sizes, pages, scroll positions and zoom are all restored after a refresh.
   Since 0.5 each pane saves its page together with the offset from that page's top, so a reload
   reopens exactly where you were even right after navigating, and a deleted page or notebook
@@ -325,9 +345,17 @@ backups still import. Folders (0.3) and the backup scope (0.4) are optional fiel
 
 ## Tests
 
-`npm test` runs 147 unit tests (Vitest). `npm run test:browser` runs 60 browser scenarios with
+`npm test` runs 147 unit tests (Vitest). `npm run test:browser` runs 69 browser scenarios with
 Playwright, each twice: against the dev server (React Strict Mode) and against the production
-build, so 120 runs in total.
+build, so 138 runs in total.
+
+New in 0.6: 9 browser scenarios for hiding the toolbar (recovery button, tools kept, compact
+menu, preference after reload, page/position/zoom kept when the toolbar height changes), all four
+toolbar × read-only combinations, independent read-only panes in split view including two views
+of the same notebook (with undo following the pane and the modes surviving a reload), read-only
+refusing keyboard, clipboard, undo/redo, touch, object and page operations while text copying,
+pinch and navigation still work, and turning read-only on during a text box, table cell or ink
+edit.
 
 New in 0.5: 10 unit tests for saving and restoring a pane position (page plus offset, older saves
 without an offset, invalid pages) and pinch maths (distance, midpoint, clamping, anchoring the

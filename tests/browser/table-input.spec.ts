@@ -403,9 +403,9 @@ test.describe('table cell input', () => {
     expect(await texts(page)).toEqual({ '2,1': 'typed' });
   });
 
-  test('reference-locked pane stays read-only', async ({ page }) => {
+  test('read-only (reference) pane cannot edit tables', async ({ page }) => {
     const { table } = await setup(page);
-    await page.locator('[data-pane-id] button[aria-label="Lock pane for reading"]').first().click();
+    await page.locator('[data-pane-id] button[aria-label="Make this pane read-only"]').first().click();
     await cell(table, 0, 0).click();
     await page.keyboard.type('nope');
     await page.keyboard.press('Enter');

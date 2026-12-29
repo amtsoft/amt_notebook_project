@@ -14,7 +14,7 @@ import { contentId, looksLikePdf } from '../model/bytes';
 import type { PdfFileRecord } from '../model/types';
 import { acquireDocument, extractText, openPdfBytes, PdfError, readPageSizes, releaseDocument, rememberPassword, renderCover } from '../pdf/pdfRuntime';
 import { allPdfIds, deletePdfIfUnused, ensureSpaceFor, getPdfRecord, loadAllPdfText, savePdfFile, savePdfText, StorageFullError } from '../persistence/pdfStore';
-import type { Collection, CoverColor, Notebook, Page, PaperTemplateId, Workspace } from '../model/types';
+import type { Collection, CoverColor, Notebook, Page, PaperTemplateId, Workspace, WorkspacePane } from '../model/types';
 import * as WS from '../model/workspace';
 import { attachDb, markCollectionsDirty, markNotebookDeleted, markNotebookDirty, markToolsDirty, markWorkspaceDirty, flush, newerWorkspace, readWorkspaceSnapshot, saveWorkspaceSoon } from '../persistence/autosave';
 import { NotebookDb } from '../persistence/db';
@@ -369,10 +369,71 @@ export function deleteCollection(id: string) {
   markCollectionsDirty();
 }
 
+/* ------------------------------------------------------------------ read-only panes */
+
+/**
+ * The pane a change comes from. Components inside a pane (page surface, table
+ * bar, image tools) run their changes through inPane(); anything else
+ * (keyboard shortcuts, toolbar, sidebar) comes from the active pane.
+ */
+let editOrigin: string | null = null;
+
+export function inPane<T>(paneId: string, fn: () => T): T {
+  const prev = editOrigin;
+  editOrigin = paneId;
+  try {
+    return fn();
+  } finally {
+    editOrigin = prev;
+  }
+}
+
+function originPane(paneId?: string | null): WorkspacePane | undefined {
+  const ws = getState().workspace;
+  const id = paneId ?? editOrigin;
+  return id ? WS.findPane(ws, id)?.pane : WS.activePane(ws);
+}
+
+/** Is a change to this notebook, coming from this pane (or the current origin), refused as read-only? */
+export function isReadOnlyFor(nbId: string, paneId?: string | null): boolean {
+  const p = originPane(paneId);
+  return !!p && p.locked && p.notebookId === nbId;
+}
+
+let lastReadOnlyNotice = 0;
+/** Refuse a change from a read-only pane, telling the user (not more than once every couple of seconds). */
+function refuseReadOnly(nbId: string, paneId?: string | null): boolean {
+  if (!isReadOnlyFor(nbId, paneId)) return false;
+  const now = Date.now();
+  if (now - lastReadOnlyNotice > 2000) notify('This pane is read-only. Choose “Enable editing” in the pane header to make changes.', 'info');
+  lastReadOnlyNotice = now;
+  return true;
+}
+
+/**
+ * Make a pane read-only (or editable again). Before locking, edits in progress
+ * are finished: typed table cells and text boxes are saved (they come from the
+ * pane while it is still editable). Unfinished ink strokes and drags are
+ * abandoned by their components, and anything they try to commit afterwards is
+ * refused here, so nothing already saved is lost and nothing new is added.
+ */
+export function setPaneLocked(paneId: string, locked: boolean) {
+  const found = WS.findPane(getState().workspace, paneId);
+  if (!found || found.pane.locked === locked) return;
+  if (locked) {
+    flushCellEdits();
+    const el = document.activeElement as HTMLElement | null;
+    if (el && el.closest(`[data-pane-id="${paneId}"]`) && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable)) el.blur();
+    window.dispatchEvent(new CustomEvent('notebook:pane-locking', { detail: { paneId } }));
+  }
+  updatePane(paneId, { locked });
+}
+
 /* ------------------------------------------------------------------ pages */
 
-/** Apply an undoable content edit to one page. */
+/** Apply an undoable content edit to one page. Refused for read-only panes. */
 export function editPage(nbId: string, pageId: string, fn: (p: Page) => Page, label = 'Edit') {
+  if (refuseReadOnly(nbId)) return;
   const nb = getState().notebooks[nbId];
   const before = nb?.pages.find((p) => p.id === pageId);
   if (!nb || !before) return;
@@ -401,10 +462,12 @@ function applyHistory(nbId: string, redo: boolean) {
 
 export const undo = (nbId: string) => {
   flushCellEdits();
+  if (refuseReadOnly(nbId)) return;
   applyHistory(nbId, false);
 };
 export const redo = (nbId: string) => {
   flushCellEdits();
+  if (refuseReadOnly(nbId)) return;
   applyHistory(nbId, true);
 };
 
@@ -444,6 +507,7 @@ export function setTableCellText(nbId: string, pageId: string, tableId: string, 
 
 /** Metadata edits (titles, bookmarks, order) are not part of undo history. */
 function updatePageMeta(nbId: string, pageId: string, patch: Partial<Page>) {
+  if (refuseReadOnly(nbId)) return;
   updateNotebook(nbId, (nb) => NB.updatePageIn(nb, pageId, (p) => ({ ...p, ...patch })));
 }
 
@@ -456,7 +520,7 @@ export const setPageTemplate = (nbId: string, pageId: string, template: PaperTem
 
 export function addPage(nbId: string, afterPageId?: string | null, paneId?: string): string | null {
   const nb = getState().notebooks[nbId];
-  if (!nb) return null;
+  if (!nb || refuseReadOnly(nbId, paneId)) return null;
   const idx = afterPageId ? nb.pages.findIndex((p) => p.id === afterPageId) : nb.pages.length - 1;
   const { notebook, page } = NB.addPage(nb, idx < 0 ? nb.pages.length - 1 : idx);
   putNotebook(notebook);
@@ -465,6 +529,7 @@ export function addPage(nbId: string, afterPageId?: string | null, paneId?: stri
 }
 
 export function duplicatePage(nbId: string, pageId: string, paneId?: string) {
+  if (refuseReadOnly(nbId, paneId)) return;
   const nb = getState().notebooks[nbId];
   const r = nb && NB.duplicatePage(nb, pageId);
   if (!r) return;
@@ -474,7 +539,7 @@ export function duplicatePage(nbId: string, pageId: string, paneId?: string) {
 
 export function deletePage(nbId: string, pageId: string) {
   const nb = getState().notebooks[nbId];
-  if (!nb) return;
+  if (!nb || refuseReadOnly(nbId)) return;
   const r = NB.deletePage(nb, pageId);
   if (!r.ok) return notify(r.error, 'error');
   const idx = nb.pages.findIndex((p) => p.id === pageId);
@@ -488,6 +553,7 @@ export function deletePage(nbId: string, pageId: string) {
 }
 
 export function movePage(nbId: string, from: number, to: number) {
+  if (refuseReadOnly(nbId)) return;
   updateNotebook(nbId, (nb) => NB.movePage(nb, from, to));
 }
 

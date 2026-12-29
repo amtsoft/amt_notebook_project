@@ -34,6 +34,8 @@ const P: Record<string, string> = {
   more: 'M3.5 8h.01M8 8h.01M12.5 8h.01',
   close: 'M3.5 3.5l9 9M12.5 3.5l-9 9',
   chevronRight: 'M6 3.5 10.5 8 6 12.5',
+  chevronUp: 'M3.5 10 8 5.5 12.5 10',
+  toolbarShow: 'M2.5 3.5h11M2.5 6.5h11M5 10l3 3 3-3',
   chevronDown: 'M3.5 6 8 10.5 12.5 6',
   chevronLeft: 'M10 3.5 5.5 8l4.5 4.5',
   pen: 'M11 2.5l2.5 2.5-8 8-3.3.8.8-3.3zM9.5 4l2.5 2.5',

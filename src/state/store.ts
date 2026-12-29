@@ -10,6 +10,8 @@ import { emptyWorkspace } from '../model/workspace';
 export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser';
 
 export interface ToolSettings {
+  /** The main editor toolbar is hidden to give the notes more room (0.6). Editing stays available. */
+  toolbarHidden: boolean;
   tool: Tool;
   penColor: string;
   penWidth: number;
@@ -85,6 +87,7 @@ export const defaultTools: ToolSettings = {
   smartGuides: true,
   showGrid: false,
   gridSize: 12,
+  toolbarHidden: false,
 };
 
 const initial: AppState = {

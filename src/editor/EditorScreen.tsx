@@ -10,6 +10,7 @@ import { TabBar } from '../workspace/TabBar';
 import { WorkspaceView } from '../workspace/WorkspaceView';
 import { EditorToolbar } from './EditorToolbar';
 import { Sidebar } from './Sidebar';
+import { focusSearch } from './focusSearch';
 import { StatusBar } from './StatusBar';
 
 const SHORTCUTS: [string, string][] = [
@@ -19,11 +20,11 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl/⌘ + / − / 0', 'Zoom active pane in / out / 100%'],
   ['Ctrl/⌘ wheel, trackpad pinch', 'Zoom active pane'],
   ['Page Down / Page Up', 'Next / previous page in active pane'],
-  ['Ctrl/⌘ K', 'Search'],
+  ['Ctrl/⌘ K', 'Search (shows the toolbar if it is hidden)'],
   ['Ctrl/⌘ \\', 'Split: second view of the active notebook'],
   ['Ctrl Alt → / ←', 'Next / previous tab'],
   ['Ctrl Alt W', 'Close tab'],
-  ['L', 'Lock / unlock active pane (reference mode)'],
+  ['L', 'Read-only on / off for the active pane'],
   ['Shift F10 or Menu key on a tab', 'Tab and split menu'],
   ['Table: arrows, Shift+arrows', 'Move / extend cell selection'],
   ['Table: Enter or typing', 'Edit cell (Enter saves, Tab moves right)'],
@@ -36,6 +37,7 @@ function isTyping(el: Element | null) {
 }
 
 export function EditorScreen() {
+  const toolbarHidden = useApp((st) => st.tools.toolbarHidden);
   const sidebarOpen = useApp((s) => s.sidebarOpen);
   const [help, setHelp] = useState(false);
 
@@ -56,7 +58,7 @@ export function EditorScreen() {
 
       if (mod && k === 'k') {
         e.preventDefault();
-        (document.getElementById('global-search') as HTMLInputElement | null)?.focus();
+        focusSearch();
         return;
       }
       if (typing) return;
@@ -97,7 +99,7 @@ export function EditorScreen() {
       } else if (!mod && !e.altKey && !cellNav) {
         const map: Record<string, 'select' | 'pen' | 'highlighter' | 'eraser'> = { v: 'select', p: 'pen', h: 'highlighter', e: 'eraser' };
         if (map[k]) A.setTools({ tool: map[k] });
-        else if (k === 'l' && pane) A.updatePane(pane.id, { locked: !pane.locked });
+        else if (k === 'l' && pane) A.setPaneLocked(pane.id, !pane.locked);
         else if (e.key === '?') setHelp(true);
       }
     };
@@ -132,7 +134,7 @@ export function EditorScreen() {
 
   return (
     <div className={`editor${sidebarOpen ? '' : ' no-sidebar'}`}>
-      <EditorToolbar onHelp={() => setHelp(true)} />
+      {!toolbarHidden && <EditorToolbar onHelp={() => setHelp(true)} />}
       <div className="editor-body">
         {sidebarOpen && <Sidebar />}
         <main className="editor-main">

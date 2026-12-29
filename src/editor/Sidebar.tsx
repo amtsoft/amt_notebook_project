@@ -152,11 +152,12 @@ function NotebookTree() {
   );
 }
 
-function pageMenu(nb: Notebook, pageId: string, paneId: string | undefined): MenuItem[] {
+function pageMenu(nb: Notebook, pageId: string, paneId: string | undefined, readOnly = false): MenuItem[] {
   const i = nb.pages.findIndex((p) => p.id === pageId);
   const p = nb.pages[i];
   if (!p) return [];
-  return [
+  // A read-only pane can still go to pages; every item that changes the notebook is disabled.
+  const items: MenuItem[] = [
     { label: 'Go to page', icon: 'page', onSelect: () => paneId && A.navigatePane(paneId, pageId) },
     {
       label: 'Rename page…',
@@ -194,6 +195,12 @@ function pageMenu(nb: Notebook, pageId: string, paneId: string | undefined): Men
       },
     },
   ];
+  if (!readOnly) return items;
+  return [
+    ...items.map((it, k) => (k === 0 || typeof it === 'string' || 'heading' in it ? it : { ...it, disabled: true, submenu: undefined })),
+    'separator',
+    { label: 'Read-only pane: enable editing to change pages', disabled: true },
+  ];
 }
 
 function PageList() {
@@ -207,7 +214,7 @@ function PageList() {
   const THUMB = 124;
 
   const startReorder = (e: React.PointerEvent, from: number) => {
-    if (e.button > 0 || onlyBookmarks) return;
+    if (e.button > 0 || onlyBookmarks || pane.locked) return;
     const sx = e.clientX, sy = e.clientY;
     let started = false;
     let insert = from;
@@ -257,7 +264,7 @@ function PageList() {
       <ol className="thumbs" ref={listRef}>
         {pages.length === 0 && <li className="sidebar-empty">No bookmarked pages yet. Use a page’s menu to bookmark it.</li>}
         {pages.map(({ p, i }) => {
-          const lp = longPress((x, y) => openMenu(x, y, pageMenu(nb, p.id, pane.id)));
+          const lp = longPress((x, y) => openMenu(x, y, pageMenu(nb, p.id, pane.id, pane.locked)));
           return (
             <li
               key={p.id}
@@ -278,7 +285,7 @@ function PageList() {
                 onPointerCancel={lp.onPointerCancel}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  openMenu(e.clientX, e.clientY, pageMenu(nb, p.id, pane.id));
+                  openMenu(e.clientX, e.clientY, pageMenu(nb, p.id, pane.id, pane.locked));
                 }}
               >
                 <PageThumb page={p} width={pageDims(nb, p).width} height={pageDims(nb, p).height} thumbWidth={THUMB} />
@@ -290,6 +297,8 @@ function PageList() {
                   className={`icon-toggle${p.bookmarked ? ' on' : ''}`}
                   aria-pressed={p.bookmarked}
                   aria-label={p.bookmarked ? 'Remove bookmark' : 'Bookmark page'}
+                  disabled={pane.locked}
+                  title={pane.locked ? 'Read-only pane' : undefined}
                   onClick={() => A.toggleBookmark(nb.id, p.id)}
                 >
                   <Icon name="bookmark" size={12} filled={p.bookmarked} />
@@ -305,7 +314,7 @@ function PageList() {
                 >
                   <Icon name="grip" size={12} />
                 </span>
-                <button className="icon-toggle" aria-label={`Options for page ${i + 1}`} onClick={(e) => openMenuAt(e.currentTarget, pageMenu(nb, p.id, pane.id))}>
+                <button className="icon-toggle" aria-label={`Options for page ${i + 1}`} onClick={(e) => openMenuAt(e.currentTarget, pageMenu(nb, p.id, pane.id, pane.locked))}>
                   <Icon name="more" size={12} />
                 </button>
               </div>

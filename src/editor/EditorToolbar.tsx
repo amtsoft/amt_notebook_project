@@ -36,7 +36,7 @@ export function insertObject(make: (size: { width: number; height: number }, y: 
   const s = getState();
   const pane = activePane(s.workspace);
   if (!pane) return A.notify('Open a notebook first.', 'error');
-  if (pane.locked) return A.notify('This pane is in reference mode. Unlock it to edit.', 'error');
+  if (pane.locked) return A.notify('This pane is read-only. Choose “Enable editing” in the pane header to make changes.', 'error');
   const nb = s.notebooks[pane.notebookId];
   const page = nb?.pages.find((p) => p.id === pane.pageId) ?? nb?.pages[0];
   if (!nb || !page) return;
@@ -214,10 +214,10 @@ export function EditorToolbar({ onHelp }: { onHelp: () => void }) {
         </>
       )}
       <span className="sep" />
-      <button className="btn icon" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled={!canUndo(nbId)} onClick={() => nbId && A.undo(nbId)}>
+      <button className="btn icon" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" disabled={!canUndo(nbId) || !!pane?.locked} onClick={() => nbId && A.undo(nbId)}>
         <Icon name="undo" />
       </button>
-      <button className="btn icon" aria-label="Redo (Ctrl+Shift+Z)" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo(nbId)} onClick={() => nbId && A.redo(nbId)}>
+      <button className="btn icon" aria-label="Redo (Ctrl+Shift+Z)" title="Redo (Ctrl+Shift+Z)" disabled={!canRedo(nbId) || !!pane?.locked} onClick={() => nbId && A.redo(nbId)}>
         <Icon name="redo" />
       </button>
       <span className="sep" />
@@ -335,9 +335,9 @@ export function EditorToolbar({ onHelp }: { onHelp: () => void }) {
         className="btn icon"
         disabled={!pane}
         aria-pressed={!!pane?.locked}
-        aria-label="Reference mode: lock active pane (L)"
-        title="Reference mode: lock active pane for reading (L)"
-        onClick={() => pane && A.updatePane(pane.id, { locked: !pane.locked })}
+        aria-label="Read-only (active pane)"
+        title={pane?.locked ? 'Active pane is read-only: click to enable editing (L)' : 'Make the active pane read-only (L)'}
+        onClick={() => pane && A.setPaneLocked(pane.id, !pane.locked)}
       >
         <Icon name={pane?.locked ? 'lock' : 'unlock'} />
       </button>
@@ -345,6 +345,14 @@ export function EditorToolbar({ onHelp }: { onHelp: () => void }) {
       <SearchBox />
       <button className="btn icon" aria-label="Keyboard shortcuts and help" title="Shortcuts (?)" onClick={onHelp}>
         <Icon name="help" />
+      </button>
+      <button
+        className="btn icon toolbar-hide"
+        aria-label="Hide toolbar"
+        title="Hide toolbar for more room (show it again from the tab row)"
+        onClick={() => A.setTools({ toolbarHidden: true })}
+      >
+        <Icon name="chevronUp" />
       </button>
       {tableDialog && <InsertTableDialog onClose={() => setTableDialog(false)} />}
     </div>

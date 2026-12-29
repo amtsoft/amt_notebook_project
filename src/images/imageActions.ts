@@ -61,7 +61,7 @@ function targetPage(): Target | null {
     return null;
   }
   if (pane.locked) {
-    A.notify('This pane is in reference mode. Unlock it to add images.', 'error');
+    A.notify('This pane is read-only. Choose “Enable editing” in the pane header to add images.', 'error');
     return null;
   }
   const nb = s.notebooks[pane.notebookId];
@@ -167,6 +167,8 @@ function findImage(nbId: string, pageId: string, id: string): ImageObject | unde
 export function copyImage(sel: SelectedImage, cut: boolean, e?: ClipboardEvent): boolean {
   const o = findImage(sel.notebookId, sel.pageId, sel.id);
   if (!o) return false;
+  // Cutting changes the page: a read-only pane only copies.
+  if (cut && A.isReadOnlyFor(sel.notebookId, sel.paneId)) cut = false;
   appClipboard = [o];
   if (e?.clipboardData) {
     const payload: ClipPayload = { app: 'amt-notebook', objects: [o] };
@@ -187,7 +189,7 @@ export function copyImage(sel: SelectedImage, cut: boolean, e?: ClipboardEvent):
     }
   }
   if (cut) {
-    A.editPage(sel.notebookId, sel.pageId, (p) => removeObject(p, o.id), 'Cut image');
+    A.inPane(sel.paneId, () => A.editPage(sel.notebookId, sel.pageId, (p) => removeObject(p, o.id), 'Cut image'));
     selectObject(sel.paneId, sel.pageId, null);
     A.notify('Image cut. Paste it on any page with Ctrl/⌘ V.');
   } else {
@@ -289,6 +291,9 @@ export function commitImage(nbId: string, pageId: string, o: ImageObject, label:
 }
 
 export function duplicateImage(sel: SelectedImage) {
+  A.inPane(sel.paneId, () => duplicateImageIn(sel));
+}
+function duplicateImageIn(sel: SelectedImage) {
   const o = findImage(sel.notebookId, sel.pageId, sel.id);
   const nb = getState().notebooks[sel.notebookId];
   const page = pageNow(sel.notebookId, sel.pageId);
@@ -301,11 +306,14 @@ export function duplicateImage(sel: SelectedImage) {
 }
 
 export function deleteImageObject(sel: SelectedImage) {
-  A.editPage(sel.notebookId, sel.pageId, (p) => removeObject(p, sel.id), 'Delete image');
+  A.inPane(sel.paneId, () => A.editPage(sel.notebookId, sel.pageId, (p) => removeObject(p, sel.id), 'Delete image'));
   selectObject(sel.paneId, sel.pageId, null);
 }
 
 export function rotateImageQuarter(sel: SelectedImage, dir: 1 | -1) {
+  A.inPane(sel.paneId, () => rotateImageQuarterIn(sel, dir));
+}
+function rotateImageQuarterIn(sel: SelectedImage, dir: 1 | -1) {
   const o = findImage(sel.notebookId, sel.pageId, sel.id);
   const nb = getState().notebooks[sel.notebookId];
   const page = pageNow(sel.notebookId, sel.pageId);

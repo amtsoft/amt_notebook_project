@@ -283,6 +283,11 @@ export const InkLayer = memo(function InkLayer({ strokes, width, height, zoom, t
     return () => window.removeEventListener('notebook:pinch-start', onPinch);
   });
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
+  // The pane became read-only (or the tool was put away) during a stroke: abandon it.
+  // Nothing is committed and the strokes already saved are shown again.
+  useEffect(() => {
+    if ((!tool || tool === 'select') && active.current) cancelActive();
+  }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const drawing = !!tool && tool !== 'select';
   return (
